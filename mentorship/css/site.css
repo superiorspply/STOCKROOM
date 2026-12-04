@@ -233,7 +233,7 @@ footer .links{display:flex;gap:22px;flex-wrap:wrap}
 .film .s-proof{background:radial-gradient(90% 80% at 68% 50%,#16201a 0%,#07080A 70%)}
 .film .s-proof::after,.film .s-you::after{background:linear-gradient(90deg,rgba(7,8,10,.85) 0%,rgba(7,8,10,.2) 55%,rgba(7,8,10,0) 75%)}
 .film .s-pic .bg{filter:blur(28px) brightness(.38) saturate(.8);transform:scale(1.15)}
-.film .s-pic .card{width:auto;height:min(60vh,640px);top:45%;aspect-ratio:1124/2000}
+.film .s-proof.s-pic .card{width:auto;height:min(60vh,640px);top:47%;aspect-ratio:1124/2000}
 .film .s-proof .card{position:absolute;right:max(6vw,24px);top:50%;left:auto;width:min(36vw,440px);height:auto;object-fit:contain;border-radius:14px;box-shadow:0 40px 120px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.08)}
 .film .s-you{background:radial-gradient(100% 90% at 70% 55%,#1c2a1f 0%,#07080A 66%)}
 .film .s-you img{opacity:.28;filter:grayscale(.3)}
@@ -260,7 +260,7 @@ footer .links{display:flex;gap:22px;flex-wrap:wrap}
   .film .copy{bottom:30vh}
   .film .s-proof .card{width:min(70vw,340px);right:50%;margin-right:calc(min(70vw,340px)/-2);top:20%}
   .film .s-proof .copy{bottom:16vh}
-  .film .s-pic .card{width:auto;height:48vh;right:auto;left:50%;margin:0 0 0 calc(48vh*1124/2000/-2);top:8vh}
+  .film .s-proof.s-pic .card{width:auto;height:48vh;right:auto;left:50%;margin:0 0 0 calc(48vh*1124/2000/-2);top:8vh}
   .film .scene::after{background:linear-gradient(0deg,rgba(7,8,10,.95) 0%,rgba(7,8,10,.55) 45%,rgba(7,8,10,.15) 75%)}
 }
 
@@ -273,7 +273,7 @@ footer .links{display:flex;gap:22px;flex-wrap:wrap}
   .film .scene{position:relative;opacity:1;height:80vh;transform:none!important}
   .film .copy{opacity:1;transform:none!important;position:absolute}
   .film .hud,.film .hint{display:none}
-  .film .s-pic .card{top:5vh;height:70vh}
+  .film .s-proof.s-pic .card{top:5vh;height:70vh}
 }
 
 /* ---------- apply page ---------- */

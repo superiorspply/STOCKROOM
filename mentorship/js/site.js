@@ -37,13 +37,13 @@
     (function tick(now){ const u = ease((now - t0)/dur); el.textContent = money(to*u); if (u < 1) requestAnimationFrame(tick); })(t0);
   });
 
-  // The film: maps the scroll position through the pinned section to a time t (0..6, one unit per scene) and
+  // The film: maps the scroll position through the pinned section to a time t (0..5, one unit per scene) and
   // draws that moment. The current scene pushes in towards the camera and dissolves into the next, its words
   // rise and fade, and the strip along the bottom reads out the chapter.
   const film = document.getElementById('build');
   if (!film || reduce) return;
   const scenes = [...film.querySelectorAll('.scene')], copies = [...film.querySelectorAll('.copy')], N = scenes.length;
-  const names = ['Ground','First buy','Team','TikTok','Scale','You'];
+  const names = ['Ground','First buy','Team','Scale','You'];
   const chap = document.getElementById('hChap'), stage = document.getElementById('hStage'), hint = document.getElementById('filmHint');
   const track = document.getElementById('hTrack'), tbar = track.querySelector('i'), dots = [...track.querySelectorAll('span')], big = film.querySelector('[data-film-count]');
   let ticking = false;

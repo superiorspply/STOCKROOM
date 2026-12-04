@@ -53,10 +53,11 @@ try {
   const dctx = await visit({viewport:{width:1440, height:900}}), D = await page(dctx, errs);
   await D.goto(MSITE);
   await D.getByRole('heading', {level:1}).waitFor();
-  check(/\$846K/.test(await D.getByRole('heading', {level:1}).textContent()), 'home page leads with the proof');
+  check(/\$1\.3M/.test(await D.getByRole('heading', {level:1}).textContent()), 'home page leads with the proof');
   check(await D.locator('#announce').isVisible(), 'the announcement bar shows the line from config.js');
   await D.waitForTimeout(2600);
-  check(await D.locator('.chip.a b').textContent() === '$846,373', 'the hero number counts up to $846,373');
+  check(await D.locator('.chip.a b').textContent() === '$1.3M', 'the hero shows $1.3M in 28 days');
+  check(await D.locator('.chip.b b').textContent() === '$120,246', 'the big-day number counts up to $120,246');
   const imgs = await D.evaluate(async () => { const all = [...document.images]; all.forEach(i => { i.loading = 'eager'; }); await Promise.all(all.map(i => Promise.race([i.decode().catch(() => null), new Promise(r => setTimeout(r, 8000))]))); return all.filter(i => !i.naturalWidth).map(i => i.src); });
   check(!imgs.length, 'every image loads' + (imgs.length ? ': ' + imgs.join(', ') : ''));
   if (SHOTS) await D.screenshot({path:path.join(SHOTS, 'home-desktop.png')});

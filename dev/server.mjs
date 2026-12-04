@@ -50,6 +50,8 @@ do $$ begin if not exists (select 1 from pg_roles where rolname = 'authenticator
   create role authenticator login noinherit password '${PG_PASS}'; end if; end $$;
 grant anon, authenticated, service_role to authenticator;
 ` + mig + `
+-- Sign-ups are free here so the other tests skip the paywall; dev/tests/billing.mjs switches it on.
+update public.billing_config set new_companies_free = true;
 grant usage on schema auth, realtime, storage to service_role;
 grant all on all tables in schema auth, realtime, storage, public to service_role;
 grant all on all sequences in schema auth, realtime, storage, public to service_role;
@@ -250,12 +252,52 @@ async function edgeFunction(name){
   Object.assign(process.env, {SUPABASE_URL:'http://localhost:' + API_PORT, SUPABASE_ANON_KEY:ANON_KEY,
     ANTHROPIC_API_KEY:'test-key', ANTHROPIC_BASE_URL:'http://localhost:' + API_PORT + '/mock-anthropic', SUPABASE_SERVICE_ROLE_KEY:SERVICE_KEY,
     TIKTOK_APP_KEY:TT.key, TIKTOK_APP_SECRET:TT.secret, TIKTOK_AUTH_URL:'http://localhost:' + API_PORT + '/mock-tiktok/authorize?service_id=42',
-    TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth'});
+    TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth',
+    STRIPE_SECRET_KEY:STRIPE.key, STRIPE_WEBHOOK_SECRET:STRIPE.whsec, STRIPE_API_BASE:'http://localhost:' + API_PORT + '/mock-stripe', SITE_URL:'http://localhost:' + SITE_PORT + '/'});
   let handler = null;
   globalThis.Deno = {serve: h => { handler = h; }, env: {get: k => process.env[k]}};
   await import(file + '?t=' + Date.now());
   return (fnHandlers[name] = handler);
 }
+/* ---------- a stand-in Stripe ---------- */
+// Customers, Checkout, subscriptions and the billing portal. Opening a Checkout page's URL "pays" at once: it makes a
+// subscription (trialing when the session asked for a trial), sends the signed webhook to the billing function and
+// goes back to success_url. GET /mock-stripe/calls lists the requests; POST /mock-stripe/set {sub, status} changes one
+// subscription and sends customer.subscription.updated.
+const STRIPE = {key:'sk_test_mock', whsec:'whsec_mock', calls:[], customers:{}, sessions:{}, subs:{}, n:0};
+async function stripeHook(type, object){
+  const raw = JSON.stringify({id:'evt_' + (++STRIPE.n), type, data:{object}}), t = Math.floor(Date.now() / 1000);
+  const sig = crypto.createHmac('sha256', STRIPE.whsec).update(t + '.' + raw).digest('hex');
+  const handler = await edgeFunction('billing');
+  return handler(new Request('http://localhost/functions/v1/billing', {method:'POST', headers:{'stripe-signature':`t=${t},v1=${sig}`, 'content-type':'application/json'}, body:raw}));
+}
+async function mockStripe(req, res, url){
+  const p = url.pathname.replace('/mock-stripe', '');
+  if (p === '/calls') return send(res, 200, STRIPE.calls);
+  if (p === '/set'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); const s = STRIPE.subs[b.sub]; if (!s) return send(res, 404, {});
+    Object.assign(s, {status:b.status}); const r = await stripeHook(b.status === 'canceled' ? 'customer.subscription.deleted' : 'customer.subscription.updated', s); return send(res, r.status, {ok:true}); }
+  if (p === '/checkout'){   // the "Checkout page"
+    const ses = STRIPE.sessions[url.searchParams.get('s')]; if (!ses) return send(res, 404, 'no session');
+    const now = Math.floor(Date.now() / 1000), trial = +ses.p['subscription_data[trial_period_days]'] || 0;
+    const sub = {id:'sub_' + (++STRIPE.n), object:'subscription', customer:ses.p.customer, status:trial ? 'trialing' : 'active', created:now,
+      trial_end:trial ? now + trial * 86400 : null, current_period_end:now + (trial || 30) * 86400, cancel_at_period_end:false,
+      metadata:{company_id:ses.p['subscription_data[metadata][company_id]']}};
+    STRIPE.subs[sub.id] = sub;
+    if (url.searchParams.get('hook') !== 'late') await stripeHook('customer.subscription.created', sub);
+    return send(res, 302, '', {location:ses.p.success_url});
+  }
+  if (req.headers.authorization !== 'Bearer ' + STRIPE.key) return send(res, 401, {error:{message:'Invalid API Key'}});
+  const params = Object.fromEntries(new URLSearchParams(req.method === 'GET' ? url.search.slice(1) : (await readBody(req)).toString()));
+  STRIPE.calls.push({method:req.method, path:p, params});
+  if (p === '/v1/customers'){ const id = 'cus_' + (++STRIPE.n); STRIPE.customers[id] = params; return send(res, 200, {id}); }
+  if (p === '/v1/checkout/sessions'){ const id = 'cs_' + (++STRIPE.n); STRIPE.sessions[id] = {p:params};
+    return send(res, 200, {id, url:'http://localhost:' + API_PORT + '/mock-stripe/checkout?s=' + id + (STRIPE.lateHooks ? '&hook=late' : '')}); }
+  if (p === '/v1/subscriptions') return send(res, 200, {data:Object.values(STRIPE.subs).filter(s => s.customer === params.customer)});
+  if (p.startsWith('/v1/subscriptions/')) return send(res, 200, STRIPE.subs[p.split('/').pop()] || {});
+  if (p === '/v1/billing_portal/sessions') return send(res, 200, {url:params.return_url + '?portal=' + params.customer});
+  send(res, 404, {error:{message:'not mocked: ' + p}});
+}
+
 async function functions(req, res, url){
   const handler = await edgeFunction(url.pathname.split('/')[3]);
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req);
@@ -404,6 +446,8 @@ const api = http.createServer(async (req, res) => {
     if (url.pathname === '/mock-tiktok/add-order'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); if (b.reset){ TT.orders.splice(150); TT.orders.forEach(o => { o.status = 'AWAITING_SHIPMENT'; o.update_time = o.create_time; }); mockSeed(); return send(res, 200, {ok:true}); }
       if (b.ship || b.deliver){ const o = TT.orders.find(x => x.id === (b.ship || b.deliver)); if (o){ o.status = b.ship ? 'IN_TRANSIT' : 'DELIVERED'; o.update_time = Math.floor(Date.now() / 1000); } return send(res, 200, {ok:!!o}); } TT.orders.push(mockOrder(5000 + TT.orders.length, Math.floor(Date.now() / 1000), b.name || 'Squishy Butter', b.price || 12)); return send(res, 200, {ok:true}); }
     if (url.pathname.startsWith('/mock-tiktok')) return await mockTikTok(req, res, url);
+    if (url.pathname === '/mock-stripe/late'){ STRIPE.lateHooks = true; return send(res, 200, {ok:true}); }
+    if (url.pathname.startsWith('/mock-stripe')) return await mockStripe(req, res, url);
     send(res, 404, {message:'not found'});
   } catch(e){ console.error(e); send(res, 500, {message:String(e.message || e)}); }
 });

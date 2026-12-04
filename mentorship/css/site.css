@@ -360,3 +360,15 @@ footer .links{display:flex;gap:22px;flex-wrap:wrap}
 .applyp aside::after{z-index:0}
 .applyp aside::after{background:linear-gradient(0deg,rgba(7,8,10,.97) 0%,rgba(7,8,10,.88) 45%,rgba(7,8,10,.45) 80%,rgba(7,8,10,.7) 100%)}
 @media (max-width:900px){.chip.a{left:-6%;bottom:-6%}}
+
+/* Reach: illustrative globe (js/globe.js). */
+.reach{overflow:hidden}
+.globe-wrap{margin:0;position:relative}
+.globe{position:relative;height:clamp(380px,56vw,640px);border:1px solid var(--line);border-radius:var(--r);background:radial-gradient(ellipse at 50% 60%,#121518 0%,var(--bg) 70%);overflow:hidden}
+.globe canvas{display:block;outline:none}
+.globe.off{display:grid;place-items:center;color:var(--faint);font-size:14px}
+.globe-legend{position:absolute;left:18px;top:16px;display:flex;gap:18px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);pointer-events:none}
+.globe-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px}
+.globe-legend .o{background:var(--lime);box-shadow:0 0 10px var(--lime)}
+.globe-legend .s{background:#FFB84D;box-shadow:0 0 10px #FFB84D}
+.globe-wrap .fine{margin-top:14px}

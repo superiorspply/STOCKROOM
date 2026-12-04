@@ -121,6 +121,25 @@
     </div>
   </section>
 
+  <!-- Where our orders go: live from Stockroom, areas only. Hidden unless the owner switches it on. -->
+  <section id="map" class="mapsec" hidden>
+    <div class="wrap">
+      <div class="head">
+        <div class="l"><span class="k">Where our orders go</span><h2 class="rv">Every arc is <em>real</em> orders, leaving our warehouse.</h2></div>
+        <p class="rv d1">Our TikTok Shop orders over the last 30 days, straight from our own system and updated every hour. Shown by area only: never a customer's name or address.</p>
+      </div>
+      <div class="mapbox">
+        <div class="globe" id="globe" aria-label="A globe showing arcs from our warehouse in New Jersey to the areas our TikTok orders went to in the last 30 days." role="img"><div class="gload">Loading the map…</div></div>
+        <aside class="mapside">
+          <div class="mstat"><b id="mOrders">0</b><span>orders shipped in 30 days</span></div>
+          <div class="mstat"><b id="mStates">0</b><span>states reached</span></div>
+          <div class="mtop"><span class="k">Top states</span><ol id="mTop"></ol></div>
+          <p class="mnote" id="mNote">Updated hourly from Stockroom.</p>
+        </aside>
+      </div>
+    </div>
+  </section>
+
   <!-- Fit -->
   <section class="alt">
     <div class="wrap">
@@ -296,5 +315,7 @@
 <div class="dock" id="dock"><div><b>Applications open</b><span>3 minutes · reply in 2 days</span></div><a class="btn sm primary" href="apply.html" data-cta="dock">Apply →</a></div>
 
 <script src="js/site.js"></script>
+<script src="js/geo-us.js" defer></script>
+<script src="js/map.js" defer></script>
 </body>
 </html>

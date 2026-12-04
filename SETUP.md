@@ -216,6 +216,14 @@ The mentorship website (the `mentorship/` folder) sends each application into St
    3. In the project's **Settings → Domains**, add your domain and follow the DNS steps Vercel shows.
 4. **Optional:** in [`mentorship/config.js`](mentorship/config.js), add your booking link (Calendly or Cal.com) so applicants can book their call straight away, and your TikTok Pixel, Meta Pixel or Google Analytics IDs to track ads.
 
+### Order map on the website
+
+The mentorship site can show where your TikTok orders went in the last 30 days, as arcs on a globe from your warehouse. It shows areas only (the first 3 digits of the ZIP code), never a customer's name or address, and only while you have it switched on.
+
+1. **Run the database update.** In the Supabase **SQL Editor**, run [`supabase/migrations/20261205000000_order_map.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261205000000_order_map.sql).
+2. **Deploy the latest `tiktok` function.** In Supabase, open **Edge Functions → tiktok**, replace its code with [`supabase/functions/tiktok/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/tiktok/index.ts) and click **Deploy**. The hourly job then counts orders by area, working back through the last 30 days over the next few hours (opening Squishy City on the TV speeds this up).
+3. **Switch it on.** In Stockroom, open **Reports → Applications** and click **Show on website** next to **Order map**. It shows what the website will display. **Hide** takes it off the website straight away.
+
 ## The domain (stockroominc.com)
 
 These steps are already done. They're here in case the domain ever needs setting up again.

@@ -366,6 +366,8 @@ async function fillCityDay(admin: any, link: any, day: string) {
   const from = Math.floor(ptMidnight(day) / 1000), next = new Date(Date.parse(day + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
   const to = Math.floor(ptMidnight(next) / 1000);
   const by = new Map<string, { product: string; image: string; units: number; gmv: number }>();
+  // Where the day's orders went, for the website's order map: the first 3 digits of the ZIP and the state only.
+  const places = new Map<string, { zip3: string; state: string; orders: number }>();
   let orders = 0;
   // A busy day is thousands of orders, 100 to a page: the day is split into 24 one-hour windows, read 8 at a
   // time, so a whole day takes seconds instead of minutes.
@@ -378,6 +380,12 @@ async function fillCityDay(admin: any, link: any, day: string) {
       for (const o of (d.orders || []) as any[]) {
         if (o.status === "UNPAID" || o.status === "CANCELLED") continue;
         orders++;
+        const ad = o.recipient_address || {};
+        const zip3 = String(ad.postal_code || "").replace(/\D/g, "").slice(0, 3);
+        // deno-lint-ignore no-explicit-any
+        const state = String(((ad.district_info || []) as any[]).find((x) => x.address_level === "L1" || String(x.address_level_name || "").toLowerCase() === "state")?.address_name || "").slice(0, 60);
+        const pk = (zip3.length === 3 ? zip3 : "") + "|" + state, pe = places.get(pk) || { zip3: zip3.length === 3 ? zip3 : "", state, orders: 0 };
+        pe.orders++; places.set(pk, pe);
         // deno-lint-ignore no-explicit-any
         for (const l of (o.line_items || []) as any[]) {
           const k = String(l.product_name || "Item").slice(0, 200);
@@ -396,7 +404,21 @@ async function fillCityDay(admin: any, link: any, day: string) {
     const { error } = await admin.from("tiktok_product_days").insert(rows.slice(i, i + 500));
     if (error) throw new Fail(500, error.message);
   }
-  await admin.from("tiktok_city_days").upsert({ company_id: link.company_id, day, orders, filled_at: new Date().toISOString() });
+  // The order map's areas (tiktok_place_days, from the order map migration). If that migration has not been
+  // run yet the city still fills; the day is marked to be added up again later.
+  let placed = false;
+  const del = await admin.from("tiktok_place_days").delete().eq("company_id", link.company_id).eq("day", day);
+  if (!del.error) {
+    const prow = [...places.values()].map((e) => ({ company_id: link.company_id, day, zip3: e.zip3, state: e.state, orders: e.orders }));
+    placed = true;
+    for (let i = 0; i < prow.length; i += 500) {
+      const { error } = await admin.from("tiktok_place_days").insert(prow.slice(i, i + 500));
+      if (error) { placed = false; break; }
+    }
+  }
+  const row = { company_id: link.company_id, day, orders, filled_at: new Date().toISOString(), places: placed };
+  const up = await admin.from("tiktok_city_days").upsert(row);
+  if (up.error) await admin.from("tiktok_city_days").upsert({ company_id: link.company_id, day, orders, filled_at: row.filled_at });
 }
 // Fills the last n days that are missing, plus today (when last added up over 4 minutes ago) and yesterday (20),
 // newest first, while time allows. Returns how many days are still missing.
@@ -405,10 +427,12 @@ async function fillCity(admin: any, link: any, n: number, budgetMs: number) {
   const started = Date.now();
   await freshToken(admin, link);
   const want = cityDays(n);
-  const { data: have } = await admin.from("tiktok_city_days").select("day, filled_at, orders").eq("company_id", link.company_id).gte("day", want[want.length - 1]);
+  // Days added up before the order map have no areas yet (places = false): they are added up again too.
+  let { data: have, error: haveErr } = await admin.from("tiktok_city_days").select("day, filled_at, orders, places").eq("company_id", link.company_id).gte("day", want[want.length - 1]);
+  if (haveErr) have = (await admin.from("tiktok_city_days").select("day, filled_at, orders").eq("company_id", link.company_id).gte("day", want[want.length - 1])).data;
   // A day on record with no orders at all is read again after 6 hours, in case it was added up when TikTok
   // returned nothing (an empty day is quick to read).
-  const at = new Map((have || []).filter((r: { orders: number; filled_at: string }) => Number(r.orders) > 0 || Date.now() - Date.parse(r.filled_at) < 6 * 3600_000)
+  const at = new Map((have || []).filter((r: { orders: number; filled_at: string; places?: boolean }) => r.places !== false && (Number(r.orders) > 0 || Date.now() - Date.parse(r.filled_at) < 6 * 3600_000))
     .map((r: { day: string; filled_at: string }) => [String(r.day).slice(0, 10), Date.parse(r.filled_at)]));
   const todo = want.filter((d, i) => !at.has(d) || (i < 2 && Date.now() - (at.get(d) as number) > (i ? 20 : 4) * 60_000));
   let done = 0;

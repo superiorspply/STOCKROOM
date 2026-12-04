@@ -7,6 +7,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
+const API = process.env.API || 'http://localhost:54321';
+const enableTikTok = email => execFileSync('su', ['postgres', '-c', `psql -q -d ${process.env.DEV_DB || 'stockroom_dev'} -c "insert into public.tiktok_settings(company_id, enabled) select m.company_id, true from public.members m join auth.users u on u.id = m.user_id where u.email = '${email}' on conflict (company_id) do update set enabled = true"`]);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../mentorship');
 const SHOTS = process.env.SHOTS || '';
@@ -38,6 +41,21 @@ try {
   await P.locator('#status.live').waitFor({timeout:10000});
   const key = 'superior-' + run;
   await P.evaluate(async k => (await window.claude.use('applications')).setForm(k, true), key);
+  // The order map: connect the stand-in TikTok Shop (150 orders today in 8 cities), let the function add up
+  // the days by area, and switch the map on from Reports -> Applications.
+  await fetch(API + '/mock-tiktok/add-order', {method:'POST', body:JSON.stringify({reset:true})});
+  enableTikTok(`site-${run}@shop.test`);
+  await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
+  await P.getByRole('tab', {name:'Reports'}).click();
+  await P.getByRole('button', {name:'TikTok Shop'}).click();
+  await P.getByRole('button', {name:'Connect TikTok Shop'}).click();
+  await P.getByText('Mock TikTok Shop').first().waitFor({timeout:15000});
+  const left = await P.evaluate(async () => { const tt = await window.claude.use('tiktok'); let r; for (let i = 0; i < 10; i++){ r = await tt.city(30); if (!r.missing) break; } return r.missing; });
+  check(left === 0, 'the TikTok job adds up the last 30 days');
+  await P.getByRole('button', {name:'Applications', exact:true}).click();
+  await P.getByRole('button', {name:'Show on website'}).click();
+  await P.getByText(/shows 150 orders to 8 states/).waitFor({timeout:10000});
+  check(true, 'the owner switches the order map on and sees what the website will show');
   const local = await P.evaluate(() => window.STOCKROOM_CONFIG);
 
   // Visitors get the site with its config pointed at the local server.
@@ -60,6 +78,15 @@ try {
   const imgs = await D.evaluate(async () => { const all = [...document.images]; all.forEach(i => { i.loading = 'eager'; }); await Promise.all(all.map(i => Promise.race([i.decode().catch(() => null), new Promise(r => setTimeout(r, 8000))]))); return all.filter(i => !i.naturalWidth).map(i => i.src); });
   check(!imgs.length, 'every image loads' + (imgs.length ? ': ' + imgs.join(', ') : ''));
   if (SHOTS) await D.screenshot({path:path.join(SHOTS, 'home-desktop.png')});
+  // The order map section.
+  await D.locator('#map').scrollIntoViewIfNeeded();
+  await D.locator('#globe canvas').waitFor({timeout:20000});
+  check(await D.locator('#mOrders').textContent() === '150' && await D.locator('#mStates').textContent() === '8', 'the website map shows 150 orders to 8 states');
+  check(await D.locator('#mTop li').count() === 5, 'the top states are listed');
+  const pub = await D.evaluate(async () => { const c = window.SUPERIOR; const r = await fetch(c.supabaseUrl + '/rest/v1/rpc/public_order_map', {method:'POST', headers:{'Content-Type':'application/json', apikey:c.supabaseAnonKey, Authorization:'Bearer ' + c.supabaseAnonKey}, body:JSON.stringify({form_key:c.formKey})}); return r.text(); });
+  check(!/Houston|Chicago|5770|recipient|name/.test(pub), 'the public data has no cities, order ids or names');
+  await D.waitForTimeout(3500);
+  if (SHOTS) await D.screenshot({path:path.join(SHOTS, 'map.png')});
   // Scroll the film to its middle and to the proof scene.
   const film = await D.evaluate(() => { const f = document.getElementById('build'); return {top:f.offsetTop, h:f.offsetHeight}; });
   await D.evaluate(y => window.scrollTo(0, y), film.top + (film.h - 900)*0.78); await D.waitForTimeout(500);
@@ -121,6 +148,7 @@ try {
   // Both arrive in Stockroom.
   await P.getByRole('tab', {name:'Reports'}).click();
   await P.getByRole('button', {name:'Applications', exact:true}).click();
+  await P.getByRole('button', {name:'Refresh'}).click();
   await P.locator('.billrow', {hasText:'Jordan Rivers'}).waitFor({timeout:10000});
   const list = await P.evaluate(async () => (await window.claude.use('applications')).list());
   const j = list.find(a => a.name === 'Jordan Rivers'), s = list.find(a => a.name === 'Sam Lee');

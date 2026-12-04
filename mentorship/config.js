@@ -15,6 +15,10 @@ window.SUPERIOR = {
   // Only say "spots left" if it is true.
   announcement: 'Now taking applications for Q1 2027. We work with a small number of sellers each quarter.',
 
+  // Where the order map's arcs start: [latitude, longitude] of the warehouse (Hackettstown, NJ when empty).
+  // The map itself is switched on or off in Stockroom → Reports → Applications.
+  warehouse: null,
+
   // Optional ad and analytics tracking. Paste an ID to switch one on; leave empty to leave it off.
   tiktokPixelId: '',
   metaPixelId: '',

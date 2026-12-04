@@ -404,5 +404,30 @@ select t.works($$select public.apply_form_set((select v::uuid from ids where k='
 reset role; set role anon;
 select t.fails($$select public.submit_application('acme-apply', 'Al', 'al@shop.com')$$, 'a switched-off form takes no applications');
 reset role;
+
+-- Order map: area totals written by the function (service role), public only when switched on.
+insert into public.tiktok_place_days(company_id, day, zip3, state, orders) select v::uuid, (now() at time zone 'America/Los_Angeles')::date, '770', 'Texas', 5 from ids where k = 'A';
+insert into public.tiktok_place_days(company_id, day, zip3, state, orders) select v::uuid, (now() at time zone 'America/Los_Angeles')::date - 3, '770', 'Texas', 2 from ids where k = 'A';
+insert into public.tiktok_place_days(company_id, day, zip3, state, orders) select v::uuid, (now() at time zone 'America/Los_Angeles')::date - 40, '900', 'California', 9 from ids where k = 'A';
+set role anon;
+select t.ok(public.public_order_map('acme-apply') is null, 'the order map is private until switched on');
+select t.fails($$select * from public.tiktok_place_days$$, 'anon cannot read order areas');
+select t.fails($$select public.apply_form_map((select v::uuid from ids where k='A'), true)$$, 'anon cannot switch the order map on');
+reset role; set role authenticated;
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.fails($$select public.apply_form_map((select v::uuid from ids where k='A'), true)$$, 'staff cannot switch the order map on');
+select t.ok(t.count('select * from public.tiktok_place_days') = 0, 'staff cannot read order areas');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select public.apply_form_map((select v::uuid from ids where k='B'), true)$$, 'the map needs a website form first');
+select t.ok(t.count('select * from public.tiktok_place_days') = 0, 'another company cannot read A''s order areas');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok(t.count('select * from public.tiktok_place_days') = 3, 'owner can read order areas');
+select t.works($$select public.apply_form_map((select v::uuid from ids where k='A'), true)$$, 'owner can switch the order map on');
+reset role; set role anon;
+select t.ok((select (m->>'orders')::int = 7 and (m->>'states')::int = 1 and jsonb_array_length(m->'areas') = 1 and m->'areas'->0->>'z' = '770' and (m->'areas'->0->>'n')::int = 7
+  from public.public_order_map('ACME-apply') m), 'the public map gives the last 30 days by area, nothing older');
+select t.ok(not (public.public_order_map('acme-apply')::text ~ 'company|day|[0-9]{5}'), 'the public map carries no company id, dates per order or full ZIPs');
+select t.ok(public.public_order_map('nobody-here') is null, 'an unknown website gets no map');
+reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

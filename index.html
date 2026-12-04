@@ -2110,6 +2110,17 @@ function appFormCard(form){
   box.append(h('div',{style:'display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap'},
     h('div',{style:'display:grid;gap:2px'}, h('b',{}, 'Website form: '+form.key), h('span',{class:'hint'}, form.enabled ? 'On. Your website can send applications here.' : 'Off. Your website shows that applications are closed.')),
     toggle), err);
+  // The order map: where TikTok orders went over the last 30 days, by area (first 3 ZIP digits), never names
+  // or addresses. Counted by the hourly TikTok job; shown on the website only while this is on.
+  const mapBtn = h('button',{class:'btn'+(form.showMap ? '' : ' primary'),type:'button',onclick:async()=>{
+    mapBtn.disabled = true; err.textContent = '';
+    try { await (await appsRuntime()).setMap(!form.showMap); toast(form.showMap ? 'Order map hidden on your website' : 'Order map shown on your website'); await loadApplications(); }
+    catch(e){ err.textContent = e.message; mapBtn.disabled = false; }
+  }}, form.showMap ? 'Hide' : 'Show on website');
+  const mapNote = h('span',{class:'hint'}, form.showMap ? 'On. Your website shows where your TikTok orders went in the last 30 days, by area only: never names or addresses.' : 'Show where your TikTok orders went in the last 30 days, by area only (the first 3 digits of the ZIP), never names or addresses.');
+  if (form.showMap) appsRuntime().then(api=>api.mapPreview(form.key)).then(m=>{ if (m) mapNote.textContent = 'On. Your website shows '+fmtN(num(m.orders))+' orders to '+num(m.states)+' states in the last 30 days, by area only: never names or addresses.'+(num(m.orders) ? '' : ' Areas fill in as the hourly TikTok job runs.'); }).catch(()=>{});
+  box.append(h('div',{style:'display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px'},
+    h('div',{style:'display:grid;gap:2px'}, h('b',{}, 'Order map'), mapNote), form.mapReady === false ? h('span',{class:'hint'}, 'Needs the order map database update') : mapBtn));
   return box;
 }
 

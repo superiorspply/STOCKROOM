@@ -417,9 +417,22 @@ const runtime = {
       },
       // {key, enabled} or null when the website form has not been set up.
       async form(){
-        const {data, error} = await sb.from('apply_forms').select('form_key, enabled').eq('company_id', S.company.id).maybeSingle();
+        let {data, error} = await sb.from('apply_forms').select('form_key, enabled, show_map').eq('company_id', S.company.id).maybeSingle();
+        // Before the order map update there is no show_map column.
+        if (error && /show_map/.test(error.message)) ({data, error} = await sb.from('apply_forms').select('form_key, enabled').eq('company_id', S.company.id).maybeSingle());
         if (error) fail(error);
-        return data ? {key:data.form_key, enabled:data.enabled} : null;
+        return data ? {key:data.form_key, enabled:data.enabled, showMap:data.show_map === true, mapReady:'show_map' in data} : null;
+      },
+      // Whether the website may show where TikTok orders go (areas only).
+      async setMap(on){
+        const {error} = await sb.rpc('apply_form_map', {cid:S.company.id, on_off:!!on});
+        if (error) throw new Error(/function|schema cache/i.test(error.message) ? 'The order map needs a database update. Run the order map migration in Supabase.' : appError(error).message);
+      },
+      // What the website will show: the same public call the site makes.
+      async mapPreview(key){
+        const {data, error} = await sb.rpc('public_order_map', {form_key:key});
+        if (error) return null;
+        return data;
       },
       async setForm(key, enabled){
         const {data, error} = await sb.rpc('apply_form_set', {cid:S.company.id, key, on_off:enabled !== false});

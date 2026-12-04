@@ -37,6 +37,7 @@ jobs:
         run: |
           node --check js/backend.js
           node --check config.js
+          for f in mentorship/config.js mentorship/js/*.js; do node --check "$f"; done
           python3 - <<'EOF'
           import re, subprocess, tempfile
           html = open('index.html').read()

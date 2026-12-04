@@ -393,6 +393,41 @@ const runtime = {
       async remove(path){ await sb.storage.from('bills').remove([path]); }
     };
   },
+  // Applications from the company's public website form (owners and admins only). The website itself can only
+  // call submit_application; here the company reads them, moves them along and sets the form up.
+  applications(){
+    const setupMsg = 'Applications are not set up in the database yet. Run the applications migration in Supabase.';
+    const fail = error => { throw new Error(/relation|function|schema cache|does not exist/i.test(error.message) ? setupMsg : appError(error).message); };
+    return {
+      async list(){
+        const {data, error} = await sb.from('applications').select('*').eq('company_id', S.company.id).order('created_at', {ascending:false}).limit(1000);
+        if (error) fail(error);
+        return data || [];
+      },
+      async update(id, patch){
+        const p = {};
+        if (patch.status != null) p.status = patch.status;
+        if (patch.note != null) p.note = patch.note;
+        const {error} = await sb.from('applications').update(p).eq('company_id', S.company.id).eq('id', id);
+        if (error) fail(error);
+      },
+      async remove(id){
+        const {error} = await sb.from('applications').delete().eq('company_id', S.company.id).eq('id', id);
+        if (error) fail(error);
+      },
+      // {key, enabled} or null when the website form has not been set up.
+      async form(){
+        const {data, error} = await sb.from('apply_forms').select('form_key, enabled').eq('company_id', S.company.id).maybeSingle();
+        if (error) fail(error);
+        return data ? {key:data.form_key, enabled:data.enabled} : null;
+      },
+      async setForm(key, enabled){
+        const {data, error} = await sb.rpc('apply_form_set', {cid:S.company.id, key, on_off:enabled !== false});
+        if (error) fail(error);
+        return data;
+      }
+    };
+  },
   assets(){
     return {
       async upload(blob, opts){

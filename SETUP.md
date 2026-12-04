@@ -202,6 +202,20 @@ The LIVE tab plays its own sound, so the dashboard stays silent apart from the o
 
 Until then, the TV shows the error TikTok gives, and everything else still works.
 
+## Applications and the mentorship website
+
+The mentorship website (the `mentorship/` folder) sends each application into Stockroom. They show up under **Reports → Applications**, which only owners and admins can see. You can mark each one New, Contacted, Call booked, Enrolled or Not a fit, keep notes, and email them straight from it. The website itself can only send an application: it can never read one.
+
+**Setup (once):**
+
+1. **Run the database update.** In the Supabase **SQL Editor**, run [`supabase/migrations/20261204000000_applications.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261204000000_applications.sql): copy the whole page, paste it, and click **Run**.
+2. **Turn on the website form.** In Stockroom, open **Reports → Applications** in the company that should receive them, leave the form name as `superior-mentorship` and click **Turn on website applications**. **Switch off** closes applications at any time; the website then tells visitors applications are closed.
+3. **Put the website online** (free on Vercel):
+   1. At vercel.com, click **Add New → Project** and import `superiorspply/STOCKROOM`.
+   2. Set **Root Directory** to `mentorship` and **Framework Preset** to **Other**. Leave the build command empty. Click **Deploy**.
+   3. In the project's **Settings → Domains**, add your domain and follow the DNS steps Vercel shows.
+4. **Optional:** in [`mentorship/config.js`](mentorship/config.js), add your booking link (Calendly or Cal.com) so applicants can book their call straight away, and your TikTok Pixel, Meta Pixel or Google Analytics IDs to track ads.
+
 ## The domain (stockroominc.com)
 
 These steps are already done. They're here in case the domain ever needs setting up again.

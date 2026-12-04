@@ -731,6 +731,7 @@ async function write(fn){
   return false;
 }
 function subscribe(){
+  state.apps = null; state.appForm = null; appsApi = null;
   state.db.doc('settings/brackets').onSnapshot(d=>{
     state.settingsSaved = d.exists;
     if (d.exists){ const v = d.data() || {}; state.settings = {medium:num(v.medium), large:num(v.large)}; }
@@ -1986,8 +1987,10 @@ function renderReports(){
   if (state.status==='offline' && !state.loaded.sales){ host.append(h('p',{class:'empty'},'Reports cannot load because storage is not available in this view.')); return; }
   if (!state.loaded.sales || !state.loaded.items || !state.loaded.customers || !state.loaded.invoices){ host.append(h('p',{class:'empty'},'Loading reports…')); return; }
   if (state.rview==='tiktok' && !state.tiktokOn) state.rview = 'sales';
-  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']]).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
+  if (state.rview==='apps' && !state.isAdmin) state.rview = 'sales';
+  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']], state.isAdmin ? [['apps','Applications']] : []).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
   if (state.rview==='bills'){ renderBills(); return; }
+  if (state.rview==='apps'){ renderApplications(); return; }
   host.append(rangeChips(state.rrange, renderList));
   const b = rangeBounds(state.rrange);
   if (state.rview==='shipping'){ renderShipping(b); return; }
@@ -2035,6 +2038,114 @@ function renderShipping(b){
       h('span',{class:'attl'}, h('span',{}, v.customerName || 'No customer'), h('small',{}, v.no+' · '+fmtDate(v.first.at))), h('span',{class:'attv'}, money(shipOfInv(v))), h('span',{class:'attc','aria-hidden':'true'},'›')))));
 }
 
+
+/* ---------- Applications (from the company's website form) ---------- */
+// People apply on the company's public website; the site can only call submit_application, and the
+// applications land here for owners and admins (the `applications` runtime). Each moves through a status:
+// new → contacted → call booked → enrolled, or not a fit. The list re-reads every minute while it is open.
+const APP_STATUS = [['new','New'],['contacted','Contacted'],['booked','Call booked'],['enrolled','Enrolled'],['not_fit','Not a fit']];
+const appStatusLabel = v => (APP_STATUS.find(x=>x[0]===v) || APP_STATUS[0])[1];
+const appBadge = a => h('span',{class:'badge '+({new:'b-bad',contacted:'b-q',booked:'b-q',enrolled:'b-in',not_fit:'b-out'}[a.status] || 'b-out')}, appStatusLabel(a.status));
+let appsApi = null;
+async function appsRuntime(){ if (!appsApi) appsApi = await window.claude.use('applications'); return appsApi; }
+async function loadApplications(quiet){
+  if (state.appsLoading) return;
+  state.appsLoading = true;
+  try {
+    const api = await appsRuntime();
+    const [list, form] = await Promise.all([api.list(), api.form()]);
+    state.apps = list; state.appForm = form; state.appsErr = '';
+  } catch(e){ state.appsErr = e.message || 'Could not load applications.'; if (!state.apps) state.apps = []; }
+  state.appsLoading = false; state.appsAt = Date.now();
+  if (state.tab==='reports' && state.rview==='apps' && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
+}
+setInterval(()=>{ if (state.tab==='reports' && state.rview==='apps' && !document.hidden && Date.now()-(state.appsAt||0) > 55000) loadApplications(true); }, 15000);
+
+function renderApplications(){
+  if (!state.apps){ host.append(h('p',{class:'empty'},'Loading applications…')); loadApplications(); return; }
+  const all = state.apps, form = state.appForm;
+  const weekAgo = Date.now() - 7*864e5;
+  host.append(h('div',{class:'billtop'},
+    h('div',{}, h('b',{}, 'Applications'), h('span',{}, 'People who applied on your website. Only owners and admins can see them.')),
+    h('button',{class:'btn',type:'button',onclick:()=>{ toast('Checking for new applications…'); loadApplications(); }}, 'Refresh')));
+  if (state.appsErr) host.append(h('p',{class:'err',style:'margin:0 2px 12px'}, state.appsErr));
+  host.append(h('div',{class:'sum'}, stat(String(all.filter(a=>a.status==='new').length),'new, not contacted'), stat(String(all.filter(a=>new Date(a.created_at).getTime() > weekAgo).length),'in the last 7 days'), stat(String(all.filter(a=>a.status==='enrolled').length),'enrolled')));
+  host.append(appFormCard(form));
+  const f = state.afilter || 'all';
+  host.append(h('div',{class:'chips'}, [['all','All']].concat(APP_STATUS).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.afilter = k; renderList(); }}, l + (k==='all' ? '' : ' '+all.filter(a=>a.status===k).length)))));
+  const q = (state.aq||'').trim().toLowerCase();
+  host.append(h('div',{class:'searchrow',style:'margin:0 0 10px'}, h('input',{class:'search',type:'search',placeholder:'Search name, email, shop or answer',value:state.aq||'','aria-label':'Search applications',oninput:e=>{ state.aq = e.target.value; clearTimeout(state.aqT); state.aqT = setTimeout(()=>{ renderList(); const s = host.querySelector('input[type=search]'); if (s){ s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); }})));
+  if (!all.length){
+    host.append(h('div',{class:'row wide billempty'}, h('b',{}, 'No applications yet'), h('p',{}, form && form.enabled ? 'When someone applies on your website, they show up here right away.' : 'Turn on the website form above, then applications from your website show up here.')));
+    return;
+  }
+  const list = all.filter(a=>(f==='all' || a.status===f) && (!q || [a.name,a.email,a.phone,a.shop,a.goal,a.note,a.program,a.sales].some(x=>String(x||'').toLowerCase().includes(q))));
+  if (!list.length){ host.append(h('p',{class:'empty'}, 'No applications match.')); return; }
+  host.append(h('div',{class:'row wide'}, list.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openApplication(a.id)},
+    h('span',{class:'attl'}, h('span',{}, a.name + (a.shop ? ' · '+a.shop : '')),
+      h('small',{}, [fmtDate(a.created_at), a.sales, a.program].filter(Boolean).join(' · ')),
+      h('span',{class:'billbadges'}, appBadge(a))),
+    h('span',{class:'attc','aria-hidden':'true'},'›')))));
+}
+
+// The website form: its name (the key the website sends) and whether it takes applications.
+function appFormCard(form){
+  const box = h('div',{class:'row wide',style:'margin-bottom:12px;display:grid;gap:10px;padding:16px'});
+  const err = h('p',{class:'err',style:'margin:0;min-height:0'});
+  if (!form){
+    const key = h('input',{class:'search',value:'superior-mentorship','aria-label':'Form name',autocomplete:'off',spellcheck:'false'});
+    const on = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+      on.disabled = true; err.textContent = '';
+      try { await (await appsRuntime()).setForm(key.value, true); toast('Website form is on'); await loadApplications(); }
+      catch(e){ err.textContent = e.message; on.disabled = false; }
+    }}, 'Turn on website applications');
+    box.append(h('b',{}, 'Website form'), h('span',{class:'hint'}, 'Give your website’s form a name. The website sends this name with each application so it lands in this company. The Superior mentorship site uses superior-mentorship.'), key, err, h('div',{}, on));
+    return box;
+  }
+  const toggle = h('button',{class:'btn'+(form.enabled ? '' : ' primary'),type:'button',onclick:async()=>{
+    toggle.disabled = true; err.textContent = '';
+    try { await (await appsRuntime()).setForm(form.key, !form.enabled); toast(form.enabled ? 'Website form switched off' : 'Website form is on'); await loadApplications(); }
+    catch(e){ err.textContent = e.message; toggle.disabled = false; }
+  }}, form.enabled ? 'Switch off' : 'Switch on');
+  box.append(h('div',{style:'display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap'},
+    h('div',{style:'display:grid;gap:2px'}, h('b',{}, 'Website form: '+form.key), h('span',{class:'hint'}, form.enabled ? 'On. Your website can send applications here.' : 'Off. Your website shows that applications are closed.')),
+    toggle), err);
+  return box;
+}
+
+function openApplication(id){
+  const a = (state.apps||[]).find(x=>x.id===id); if (!a) return;
+  const err = h('p',{class:'err'});
+  const save = async patch=>{
+    err.textContent = '';
+    try { await (await appsRuntime()).update(id, patch); Object.assign(a, patch); return true; }
+    catch(e){ err.textContent = e.message; return false; }
+  };
+  const badgeHost = h('span',{}, appBadge(a));
+  const statusBtns = h('div',{class:'chips',style:'margin:0'}, APP_STATUS.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(a.status===k),onclick:async e=>{
+    const btn = e.currentTarget;
+    if (await save({status:k})){ statusBtns.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed', String(b===btn))); badgeHost.replaceChildren(appBadge(a)); toast('Marked '+l.toLowerCase()); }
+  }}, l)));
+  const note = h('textarea',{rows:3,placeholder:'Notes for your team (only owners and admins see these)'}, a.note || '');
+  let noteT = null;
+  note.addEventListener('input', ()=>{ clearTimeout(noteT); noteT = setTimeout(async()=>{ if (await save({note:note.value})) toast('Note saved'); }, 800); });
+  const line = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere'}, v)) : null;
+  const subject = encodeURIComponent('Your application');
+  openSheet(a.name, h('div',{style:'display:grid;gap:14px'},
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, badgeHost, h('span',{class:'hint'}, 'Applied '+fmtDate(a.created_at))),
+    h('div',{class:'row wide',style:'display:grid;gap:2px'},
+      line('Email', a.email, 'mailto:'+a.email+'?subject='+subject), line('Phone', a.phone, 'tel:'+a.phone.replace(/[^\d+]/g,'')),
+      line('Shop', a.shop), line('Monthly sales', a.sales), line('Program', a.program), line('Came from', a.source)),
+    a.goal ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 6px'}, 'What is holding their shop back'), h('p',{style:'margin:0;white-space:pre-wrap'}, a.goal)) : null,
+    h('div',{}, h('div',{class:'hh',style:'margin:0 0 6px'}, 'Status'), statusBtns),
+    field('Notes', note), err,
+    h('div',{class:'foot'},
+      h('button',{class:'btn danger',type:'button',onclick:()=>confirmSheet('Delete this application?', 'This removes '+a.name+'’s application for good.', 'Delete', async()=>{
+        try { await (await appsRuntime()).remove(id); state.apps = state.apps.filter(x=>x.id!==id); toast('Application deleted'); renderList(); return true; } catch(e){ toast(e.message); return false; }
+      })}, 'Delete'),
+      h('a',{class:'btn primary',style:'text-decoration:none;display:inline-flex;align-items:center;justify-content:center',href:'mailto:'+a.email+'?subject='+subject}, 'Email '+a.name.split(/\s+/)[0]))), {noFocus:true});
+  onSheetClose = ()=>{ if (noteT && note.value !== (a.note||'')){ clearTimeout(noteT); save({note:note.value}); } renderList(); };
+}
 
 /* ---------- Bills (supplier invoices) ---------- */
 // Supplier invoices kept as files (a PDF or a photo) in bills/<id>, owners and admins only. They never touch

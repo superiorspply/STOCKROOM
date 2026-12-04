@@ -353,6 +353,19 @@ select t.ok(t.count('select * from public.operator_log') = 0, 'another company c
 select t.fails($$select public.operator_begin((select v::uuid from ids where k='B'))$$, 'the Operator stays off for other companies');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 
+-- Applications: the website form, set up by an owner.
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.works($$select public.apply_form_set((select v::uuid from ids where k='A'), 'Acme-Apply')$$, 'owner can turn on the website form');
+select t.ok((select form_key = 'acme-apply' from public.apply_forms), 'form key is stored in lowercase');
+select t.fails($$select public.apply_form_set((select v::uuid from ids where k='A'), 'no spaces!')$$, 'a bad form key is refused');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.fails($$select public.apply_form_set((select v::uuid from ids where k='A'), 'staff-form')$$, 'staff cannot set up the website form');
+select t.ok(t.count('select * from public.apply_forms') = 0, 'staff cannot see the website form');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select public.apply_form_set((select v::uuid from ids where k='B'), 'acme-apply')$$, 'another company cannot take a form key in use');
+select t.fails($$insert into public.applications(company_id, name, email) select v::uuid, 'x', 'x@y.z' from ids where k = 'A'$$, 'members cannot add applications directly');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+
 -- Signed out.
 reset role; set role anon;
 select t.ok(t.count('select 1 from information_schema.role_table_grants where grantee = ''anon'' and table_schema = ''public''') = 0, 'anon has no table access');
@@ -362,6 +375,34 @@ select t.ok((select not valid from public.invite_info((select v from ids where k
 select t.ok(t.count($$select * from public.invite_info('bogus')$$) = 0, 'bogus invite shows nothing');
 select t.fails($$select * from public.invites$$, 'anon cannot list invites');
 select t.fails($$select * from public.support_companies()$$, 'anon cannot list companies');
+select t.ok(public.submit_application('acme-apply', 'Jo Seller', 'Jo@Shop.com', '', '@joshop', 'Under $10,000', 'Scale', 'Creators'), 'anon can submit an application');
+select t.ok(public.submit_application('acme-apply', 'Jo Seller', 'jo@shop.com', '', '@joshop', '', '', 'again'), 'a repeat within minutes is accepted quietly');
+select t.ok(public.submit_application('acme-apply', 'Bot', 'bot@spam.com', '', '', '', '', '', 'http://spam'), 'a bot filling the hidden field is accepted quietly');
+select t.fails($$select public.submit_application('acme-apply', 'Al', 'not-an-email')$$, 'a bad email is refused');
+select t.fails($$select public.submit_application('acme-apply', '', 'al@shop.com')$$, 'a missing name is refused');
+select t.fails($$select public.submit_application('nobody-here', 'Al', 'al@shop.com')$$, 'an unknown form is refused');
+select t.fails($$select * from public.applications$$, 'anon cannot read applications');
+select t.fails($$select * from public.apply_forms$$, 'anon cannot read website forms');
+select t.fails($$select public.apply_form_set((select v::uuid from ids where k='A'), 'anon-form')$$, 'anon cannot set up a website form');
+reset role;
+
+-- Applications as the company sees them.
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok(t.count('select * from public.applications') = 1, 'owner sees the application once (no repeat, no bot)');
+select t.ok((select email = 'jo@shop.com' and status = 'new' from public.applications), 'application arrives as new with its email');
+update public.applications set status = 'booked', note = 'Call Tue', name = 'Changed', email = 'x@x.com';
+select t.ok((select status = 'booked' and note = 'Call Tue' and name = 'Jo Seller' and email = 'jo@shop.com' from public.applications), 'only status and note can change');
+select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
+select t.ok(t.count('select * from public.applications') = 1, 'admin sees applications');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok(t.count('select * from public.applications') = 0, 'staff cannot see applications');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.ok(t.count('select * from public.applications') = 0, 'another company cannot see A''s applications');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.works($$select public.apply_form_set((select v::uuid from ids where k='A'), 'acme-apply', false)$$, 'owner can switch the website form off');
+reset role; set role anon;
+select t.fails($$select public.submit_application('acme-apply', 'Al', 'al@shop.com')$$, 'a switched-off form takes no applications');
 reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

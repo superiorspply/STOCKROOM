@@ -223,7 +223,7 @@ footer .links{display:flex;gap:22px;flex-wrap:wrap}
 .rv.d1{transition-delay:.08s}.rv.d2{transition-delay:.16s}.rv.d3{transition-delay:.24s}
 
 /* the scroll film */
-.film{--fm:rgba(243,242,238,.62);--fl:rgba(243,242,238,.22);position:relative;height:600vh;background:#07080A;padding:0}
+.film{--fm:rgba(243,242,238,.62);--fl:rgba(243,242,238,.22);position:relative;height:720vh;background:#07080A;padding:0}
 .film .stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;background:#07080A}
 .film .scene{position:absolute;inset:0;opacity:0;will-change:transform,opacity}
 .film .scene img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover}

@@ -37,13 +37,13 @@
     (function tick(now){ const u = ease((now - t0)/dur); el.textContent = money(to*u); if (u < 1) requestAnimationFrame(tick); })(t0);
   });
 
-  // The film: maps the scroll position through the pinned section to a time t (0..5, one unit per scene) and
+  // The film: maps the scroll position through the pinned section to a time t (0..6, one unit per scene) and
   // draws that moment. The current scene pushes in towards the camera and dissolves into the next, its words
   // rise and fade, and the strip along the bottom reads out the chapter.
   const film = document.getElementById('build');
   if (!film || reduce) return;
   const scenes = [...film.querySelectorAll('.scene')], copies = [...film.querySelectorAll('.copy')], N = scenes.length;
-  const names = ['Ground','First buy','Team','Scale','You'];
+  const names = ['Ground','First buy','Team','Warehouse','Scale','You'];
   const chap = document.getElementById('hChap'), stage = document.getElementById('hStage'), hint = document.getElementById('filmHint');
   const track = document.getElementById('hTrack'), tbar = track.querySelector('i'), dots = [...track.querySelectorAll('span')], big = film.querySelector('[data-film-count]');
   let ticking = false;
@@ -79,7 +79,7 @@
     stage.textContent = names[i];
     dots.forEach((d, k)=>d.classList.toggle('on', k <= i));
     tbar.style.width = (clamp(t/(N - 1), 0, 1)*100*(N - 1)/N + 100/(2*N)) + '%';
-    if (big) big.textContent = money(846373*ease((t - 4.1)/0.6));
+    if (big){ const v = +big.dataset.filmCount*ease((t - 4.1)/0.6); big.textContent = v >= 1e6 || +big.dataset.filmCount >= 1e6 ? '$' + (v/1e6).toFixed(1) + 'M' : money(v); }
     hint.style.opacity = p > 0.02 ? 0 : 1;
   }
   const req = ()=>{ if (!ticking){ ticking = true; requestAnimationFrame(draw); } };

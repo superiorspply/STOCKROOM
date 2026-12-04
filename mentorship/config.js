@@ -1,4 +1,4 @@
-// Settings for the Superior mentorship site. Everything here is public by design.
+// Settings for the Stream2Scale mentorship site. Everything here is public by design.
 window.SUPERIOR = {
   // Applications go into Stockroom (stockroominc.com) through this Supabase project. The anon key only
   // allows what the database's rules allow: this site can submit an application and nothing else.

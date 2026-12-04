@@ -1,6 +1,6 @@
-# Superior mentorship website
+# Stream2Scale mentorship website
 
-The public website for Superior's TikTok Shop mentorship. Plain HTML, CSS and JavaScript: no build step,
+The public website for Stream2Scale's TikTok Shop mentorship. Plain HTML, CSS and JavaScript: no build step,
 so any static host can serve this folder as it is.
 
 - `index.html`: the home page. `apply.html`: the three-step application. `privacy.html`, `404.html`.

@@ -19,6 +19,7 @@ node dev/server.mjs        # site on http://localhost:8080, API on :54321 (start
 node dev/tests/e2e.mjs     # full browser test: sign-up, company, items + photos, invites, roles, live updates, isolation, import
 node dev/tests/orders.mjs  # cart, invoice editing, orders list, sales lookup, date ranges, shipping report
 node dev/tests/tiktok.mjs  # TikTok Shop: connect through the stand-in TikTok, sync, fee breakdown
+node dev/tests/billing.mjs # paywall: $100/month trial through the stand-in Stripe, cancel, late webhook, failed payment
 node dev/tests/shots.mjs /tmp   # screenshots of the sign-up and account screens
 ```
 

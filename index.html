@@ -6574,7 +6574,8 @@ renderStatus(); renderTab();
     try { state.isAdmin = user ? ((await user.isOwner()) || (await user.canEdit())) : true; } catch(e){ state.isAdmin = true; }
     if (dl && state.isAdmin) $('#exportBtn').hidden = false;
     if (state.isAdmin) $('#tvBtn').hidden = false;
-    window.claude.use('operator').then(op=>op.status()).then(st=>{ $('#opBtn').hidden = !st.enabled; }).catch(()=>{});
+    Promise.all([window.claude.use('operator').then(op=>op.status()), user ? user.can('data.write') : true])
+      .then(([st, canWrite])=>{ $('#opBtn').hidden = !(st.enabled && canWrite); }).catch(()=>{});
     if (state.sample && state.isAdmin) $('#askBtn').hidden = false;
     if (state.sample && state.isAdmin) $('#liveBtn').hidden = false;
     renderStatus(); renderTab();

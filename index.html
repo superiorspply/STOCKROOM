@@ -2007,10 +2007,12 @@ function renderReports(){
   if (state.status==='offline' && !state.loaded.sales){ host.append(h('p',{class:'empty'},'Reports cannot load because storage is not available in this view.')); return; }
   if (!state.loaded.sales || !state.loaded.items || !state.loaded.customers || !state.loaded.invoices){ host.append(h('p',{class:'empty'},'Loading reports…')); return; }
   if (state.rview==='tiktok' && !state.tiktokOn) state.rview = 'sales';
-  if (state.rview==='apps' && !state.isAdmin) state.rview = 'sales';
-  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']], state.isAdmin ? [['apps','Applications']] : []).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
+  if ((state.rview==='apps' || state.rview==='portal') && !state.isAdmin) state.rview = 'sales';
+  const pw = portalWaiting();
+  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']], state.isAdmin ? [['portal','Order portal'+(pw ? ' ('+pw+')' : '')],['apps','Applications']] : []).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
   if (state.rview==='bills'){ renderBills(); return; }
   if (state.rview==='apps'){ renderApplications(); return; }
+  if (state.rview==='portal'){ renderPortal(); return; }
   host.append(rangeChips(state.rrange, renderList));
   const b = rangeBounds(state.rrange);
   if (state.rview==='shipping'){ renderShipping(b); return; }
@@ -2080,6 +2082,179 @@ async function loadApplications(quiet){
   if (state.tab==='reports' && state.rview==='apps' && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
 }
 setInterval(()=>{ if (state.tab==='reports' && state.rview==='apps' && !document.hidden && Date.now()-(state.appsAt||0) > 55000) loadApplications(true); }, 15000);
+
+/* ---------- customer order portal (Reports → Order portal) ---------- */
+// Wholesale customers sign up at order.html?shop=<key>; owners and admins approve them here and turn their
+// orders into invoices through the cart (state.cart.portalOrder marks the order invoiced when the invoice is made).
+const PO_STATUS = [['new','New'],['invoiced','Invoiced'],['declined','Declined'],['cancelled','Cancelled by customer']];
+const poBadge = o => h('span',{class:'badge '+({new:'b-bad',invoiced:'b-in',declined:'b-out',cancelled:'b-out'}[o.status] || 'b-out')}, (PO_STATUS.find(x=>x[0]===o.status) || [0,o.status])[1] + (o.status==='invoiced' && o.invoice_no ? ' · '+o.invoice_no : ''));
+const paBadge = a => h('span',{class:'badge '+({pending:'b-bad',approved:'b-in',blocked:'b-out'}[a.status] || 'b-out')}, {pending:'Waiting for approval',approved:'Approved',blocked:'Blocked'}[a.status] || a.status);
+let portalApi = null;
+async function portalRuntime(){ if (!portalApi) portalApi = await window.claude.use('portal'); return portalApi; }
+async function loadPortal(quiet){
+  if (state.portalLoading || !state.isAdmin) return;
+  state.portalLoading = true;
+  try {
+    const api = await portalRuntime();
+    const [settings, accounts, orders] = await Promise.all([api.settings(), api.accounts(), api.orders()]);
+    state.portal = {settings, accounts, orders}; state.portalErr = '';
+  } catch(e){ state.portalErr = e.message || 'Could not load the order portal.'; if (!state.portal) state.portal = {settings:null, accounts:[], orders:[]}; }
+  state.portalLoading = false; state.portalAt = Date.now();
+  if (state.tab==='reports' && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
+}
+setInterval(()=>{ if (state.isAdmin && state.status==='live' && !document.hidden && Date.now()-(state.portalAt||0) > (state.tab==='reports' && state.rview==='portal' ? 55000 : 300000)) loadPortal(true); }, 15000);
+const portalWaiting = () => state.portal ? state.portal.orders.filter(o=>o.status==='new').length + state.portal.accounts.filter(a=>a.status==='pending').length : 0;
+const portalAccountOf = o => (state.portal && state.portal.accounts || []).find(a=>a.user_id===o.user_id) || null;
+const portalWho = a => a ? (a.shop ? a.shop+' · '+a.name : a.name) : 'Customer';
+
+function renderPortal(){
+  if (!state.portal){ host.append(h('p',{class:'empty'},'Loading the order portal…')); loadPortal(); return; }
+  const P = state.portal;
+  host.append(h('div',{class:'billtop'},
+    h('div',{}, h('b',{}, 'Order portal'), h('span',{}, 'Wholesale customers see your stock and order-size prices, and send orders for you to turn into invoices.')),
+    h('button',{class:'btn',type:'button',onclick:()=>{ toast('Checking for new orders…'); loadPortal(); }}, 'Refresh')));
+  if (state.portalErr) host.append(h('p',{class:'err',style:'margin:0 2px 12px'}, state.portalErr));
+  const pending = P.accounts.filter(a=>a.status==='pending');
+  host.append(h('div',{class:'sum'}, stat(String(P.orders.filter(o=>o.status==='new').length),'new orders'), stat(String(pending.length),'waiting for approval'), stat(String(P.accounts.filter(a=>a.status==='approved').length),'approved customers')));
+  host.append(portalSettingsCard(P.settings));
+  if (pending.length){
+    host.append(h('div',{class:'grp'}, 'Waiting for approval ', h('span',{}, String(pending.length))));
+    host.append(h('div',{class:'row wide'}, pending.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a))),
+      h('span',{class:'attc','aria-hidden':'true'},'›')))));
+  }
+  const f = state.pofilter || 'new';
+  host.append(h('div',{class:'grp'}, 'Orders'));
+  host.append(h('div',{class:'chips'}, PO_STATUS.concat([['all','All']]).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.pofilter = k; renderList(); }}, l + (k==='all' ? '' : ' '+P.orders.filter(o=>o.status===k).length)))));
+  const list = P.orders.filter(o=>f==='all' || o.status===f);
+  if (!list.length) host.append(h('p',{class:'empty'}, f==='new' ? 'No new orders. New orders from your customers show up here.' : 'No orders here.'));
+  else host.append(h('div',{class:'row wide'}, list.map(o=>{ const a = portalAccountOf(o); const units = (o.lines||[]).reduce((s,l)=>s+int(l.qty),0);
+    return h('button',{class:'att billrow',type:'button',onclick:()=>openPortalOrder(o.id)},
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [fmtDateTime(o.created_at), fmtN(units)+' unit'+(units===1?'':'s'), money(o.est_total)].join(' · ')), h('span',{class:'billbadges'}, poBadge(o))),
+      h('span',{class:'attc','aria-hidden':'true'},'›')); })));
+  const others = P.accounts.filter(a=>a.status!=='pending');
+  if (others.length){
+    host.append(h('div',{class:'grp'}, 'Customers ', h('span',{}, String(others.length))));
+    host.append(h('div',{class:'row wide'}, others.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a))),
+      h('span',{class:'attc','aria-hidden':'true'},'›')))));
+  }
+}
+
+function portalSettingsCard(st){
+  const box = h('div',{class:'row wide',style:'margin-bottom:12px;display:grid;gap:10px;padding:16px'});
+  const err = h('p',{class:'err',style:'margin:0;min-height:0'});
+  const welcome = h('textarea',{rows:2,maxlength:'600',placeholder:'Welcome message customers see (optional), e.g. Orders placed by 2pm ship the same day.'}, st ? st.welcome : '');
+  if (!st){
+    const suggest = String(BRAND()||'shop').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40) || 'shop';
+    const key = h('input',{class:'search',value:suggest.length>=3 ? suggest : suggest+'-shop','aria-label':'Link name',autocomplete:'off',spellcheck:'false'});
+    const on = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+      on.disabled = true; err.textContent = '';
+      try { await (await portalRuntime()).setSettings(key.value, true, welcome.value); toast('Order portal is on'); await loadPortal(); }
+      catch(e){ err.textContent = e.message; on.disabled = false; }
+    }}, 'Turn on the order portal');
+    box.append(h('b',{}, 'Set up your order page'), h('span',{class:'hint'}, 'Pick a short name for your link (letters, numbers and dashes). Customers open the link, create an account, and you approve them here.'), key, welcome, err, h('div',{}, on));
+    return box;
+  }
+  const save = async (enabled)=>{ err.textContent = ''; try { await (await portalRuntime()).setSettings(st.key, enabled, welcome.value); toast(enabled===st.enabled ? 'Saved' : enabled ? 'Order portal is on' : 'Order portal switched off'); await loadPortal(); } catch(e){ err.textContent = e.message; } };
+  box.append(
+    h('div',{style:'display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap'},
+      h('div',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, st.enabled ? 'Your order page is on' : 'Your order page is off'), h('span',{class:'hint',style:'overflow-wrap:anywhere'}, st.url)),
+      h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
+        h('button',{class:'btn primary',type:'button',onclick:async()=>{ try { await navigator.clipboard.writeText(st.url); toast('Link copied. Send it to your wholesale customers.'); } catch(e){ toast('Press and hold the link to copy it.'); } }}, 'Copy link'),
+        h('a',{class:'btn',href:st.url,target:'_blank',rel:'noopener',style:'text-decoration:none;color:inherit'}, 'Open'),
+        h('button',{class:'btn',type:'button',onclick:()=>save(!st.enabled)}, st.enabled ? 'Switch off' : 'Switch on'))),
+    h('details',{}, h('summary',{style:'cursor:pointer;color:var(--muted);font-size:14px'}, 'Welcome message'), h('div',{style:'display:grid;gap:8px;margin-top:8px'}, welcome, h('div',{}, h('button',{class:'btn',type:'button',onclick:()=>save(st.enabled)}, 'Save message')))),
+    h('span',{class:'hint'}, 'Approved customers see items in stock that have a price, with exact quantities and your Small / Medium / Large prices. They never see costs or notes.'),
+    err);
+  return box;
+}
+
+function openPortalAccount(userId){
+  const a = (state.portal && state.portal.accounts || []).find(x=>x.user_id===userId); if (!a) return;
+  const err = h('p',{class:'err'});
+  const linked = a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
+  const sel = h('select',{}, h('option',{value:'__new'}, '+ New customer: '+(a.shop || a.name)), sortedCustomers().map(c=>h('option',{value:c.id}, c.name + (c.handle ? ' ('+c.handle+')' : ''))));
+  sel.value = linked || '__new';
+  const act = async (status)=>{
+    err.textContent = '';
+    let cid = null;
+    if (status==='approved'){
+      cid = sel.value;
+      if (cid==='__new'){
+        const ok = await write(async()=>{ const ref = state.db.collection('customers').doc(); await ref.set({name:a.shop || a.name, type:'wholesale', handle:'', phone:a.phone||'', email:a.email||'', addresses:[], address:'', notes:'Wholesale portal: '+a.name, createdAt:nowIso()}); cid = ref.id; });
+        if (!ok || cid==='__new'){ err.textContent = 'Could not add the customer.'; return; }
+      }
+    }
+    try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); }
+    catch(e){ err.textContent = e.message; }
+  };
+  const line = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere'}, v)) : null;
+  openSheet(portalWho(a), h('div',{style:'display:grid;gap:14px'},
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, paBadge(a), h('span',{class:'hint'}, 'Signed up '+fmtDate(a.created_at))),
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null)),
+    a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new wholesale customer.') : null,
+    err,
+    h('div',{class:'foot',style:'flex-wrap:wrap'},
+      a.status==='approved'
+        ? [h('button',{class:'btn',type:'button',onclick:()=>act('blocked')}, 'Block'), h('button',{class:'btn primary',type:'button',onclick:()=>act('approved')}, 'Save')]
+        : a.status==='blocked'
+          ? [h('button',{class:'btn primary',type:'button',onclick:()=>act('pending')}, 'Unblock (back to waiting)')]
+          : [h('button',{class:'btn',type:'button',onclick:()=>act('blocked')}, 'Block'), h('button',{class:'btn primary',type:'button',onclick:()=>act('approved')}, 'Approve')])));
+}
+
+function openPortalOrder(id){
+  const o = (state.portal && state.portal.orders || []).find(x=>x.id===id); if (!o) return;
+  const a = portalAccountOf(o);
+  const err = h('p',{class:'err'});
+  const reply = h('textarea',{rows:2,maxlength:'600',placeholder:'Why you are declining (the customer sees this)'}, o.reply || '');
+  // How each line looks against stock and prices now.
+  const checks = (o.lines||[]).map(l=>{
+    const it = state.items.find(i=>i.id===l.id); const q = int(l.qty);
+    let have = it ? (isSized(it) ? (sizeMapOf(it)[l.size || 'Unsized']||0) : (it.qty||0)) : 0;
+    const now = it ? priceFor(it, q) : 0;
+    return {l, it, q, have, now, short: !it || q > have};
+  });
+  const short = checks.filter(c=>c.short);
+  let sure = false;
+  const loadIntoCart = ()=>{
+    const C = state.cart;
+    if (C.lines.length && C.portalOrder!==o.id && !sure){ sure = true; err.textContent = 'Your cart already has items. Tap Make invoice again to replace them with this order.'; return; }
+    const cid = a && a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
+    let uid = C.uid||0;
+    Object.assign(C, {cid:cid || (a ? '__new' : ''), newName:cid ? '' : (a ? (a.shop || a.name) : ''), newHandle:'', newType:'wholesale', ship:'', note:'', date:'', carry:null, portalOrder:o.id,
+      lines:checks.filter(c=>c.it && c.have>0).map(c=>({uid:++uid, id:c.it.id, size:isSized(c.it) ? (c.l.size || 'Unsized') : '', qty:String(Math.min(c.q, c.have)), level:'auto', touched:false, priceVal:''}))});
+    C.uid = uid;
+    closeSheet(); startInvoice(); drawCart();
+    toast(short.length ? 'Order loaded. Some lines were cut to what is in stock.' : 'Order loaded into the cart. Check it, then tap Create invoice.');
+  };
+  const setStatus = async (status, invoiceNo)=>{
+    err.textContent = '';
+    if (status==='declined' && !reply.value.trim()){ err.textContent = 'Add a short reason for the customer.'; reply.focus(); return; }
+    try { await (await portalRuntime()).setOrder(o.id, status, invoiceNo || '', status==='declined' ? reply.value.trim() : ''); closeSheet(); toast(status==='declined' ? 'Order declined' : 'Order is new again'); await loadPortal(); }
+    catch(e){ err.textContent = e.message; }
+  };
+  openSheet('Order from '+portalWho(a), h('div',{style:'display:grid;gap:12px'},
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, poBadge(o), h('span',{class:'hint'}, fmtDateTime(o.created_at))),
+    a ? h('div',{class:'hint'}, [a.email, a.phone].filter(Boolean).join(' · ')) : null,
+    h('div',{class:'row wide',style:'display:grid;gap:0'}, checks.map(c=>h('div',{class:'hrow2'},
+      h('span',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, fmtN(c.q)+' × '+(c.l.name || 'Item')+(c.l.size && c.l.size!=='Unsized' ? ' · size '+c.l.size : '')),
+        h('span',{class:'hint'}, (c.l.sku ? c.l.sku+' · ' : '')+money(c.l.price)+' each when ordered'+(c.it && round2(c.now)!==round2(c.l.price) ? ' · now '+money(c.now) : ''))),
+      o.status==='new' && c.short ? h('span',{class:'badge b-bad'}, c.it ? 'Only '+fmtN(c.have)+' left' : 'Item deleted') : h('b',{}, money(round2(c.q*c.l.price)))))),
+    h('div',{style:'display:flex;justify-content:space-between;font-weight:700'}, h('span',{}, 'Estimated total'), h('span',{}, money(o.est_total))),
+    o.note ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Their note'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.note)) : null,
+    o.reply ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Your reply'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.reply)) : null,
+    o.status==='invoiced' && o.invoice_no ? h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); openInvoice(o.invoice_no); }}, 'Open invoice '+o.invoice_no) : null,
+    o.status==='new' ? h('details',{}, h('summary',{style:'cursor:pointer;color:var(--muted);font-size:14px'}, 'Decline this order'), h('div',{style:'display:grid;gap:8px;margin-top:8px'}, reply, h('div',{}, h('button',{class:'btn',type:'button',onclick:()=>setStatus('declined')}, 'Decline order')))) : null,
+    err,
+    o.status==='new' ? h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:loadIntoCart}, 'Make invoice') : null,
+    o.status==='declined' ? h('button',{class:'btn',type:'button',onclick:()=>setStatus('new')}, 'Move back to new') : null));
+}
+// After the cart makes an invoice for a portal order, mark the order invoiced so the customer sees it.
+async function portalInvoiced(orderId, invNo){
+  try { await (await portalRuntime()).setOrder(orderId, 'invoiced', invNo, ''); loadPortal(true); }
+  catch(e){ setBanner('The invoice was made, but the portal order could not be marked invoiced: '+e.message); }
+}
 
 function renderApplications(){
   if (!state.apps){ host.append(h('p',{class:'empty'},'Loading applications…')); loadApplications(); return; }
@@ -3664,7 +3839,11 @@ function cartPanel(withTitle){
   }).filter(Boolean);
   const btn = h('button',{class:'btn primary',type:'submit',style:'width:100%'},'Create invoice');
   const form = h('form',{novalidate:true},
-    withTitle ? h('div',{style:'display:flex;justify-content:space-between;align-items:center;margin:0 0 10px'}, h('h2',{style:'margin:0;font-size:20px'},'Cart'), C.lines.length ? h('button',{class:'linkdanger',type:'button',onclick:()=>{ C.lines = []; drawCart(); }},'Clear') : null) : null,
+    withTitle ? h('div',{style:'display:flex;justify-content:space-between;align-items:center;margin:0 0 10px'}, h('h2',{style:'margin:0;font-size:20px'},'Cart'), C.lines.length ? h('button',{class:'linkdanger',type:'button',onclick:()=>{ C.lines = []; C.portalOrder = null; drawCart(); }},'Clear') : null) : null,
+    C.portalOrder ? (()=>{ const o = state.portal && state.portal.orders.find(x=>x.id===C.portalOrder); const a = o ? portalAccountOf(o) : null;
+      return h('div',{class:'row wide',style:'display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;margin:0 0 10px;border-color:var(--accent)'},
+        h('span',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, 'Portal order'+(a ? ' from '+portalWho(a) : '')), h('span',{class:'hint'}, o && o.note ? 'Their note: '+o.note : 'Creating this invoice marks their order as invoiced.')),
+        h('button',{class:'btn',type:'button',style:'padding:6px 10px',onclick:()=>{ C.portalOrder = null; drawCart(); }}, 'Unlink')); })() : null,
     field('Customer', sel), newBox, carryBox,
     h('div',{style:'display:flex;justify-content:space-between;align-items:center'}, h('div',{class:'hh',style:'margin:0'},'Items'), h('button',{class:'btn',type:'button',style:'padding:6px 12px',onclick:addCustomLine},'+ Custom item')),
     C.lines.length > 1 ? h('div',{}, h('div',{class:'lbl'},'Set price level for all items'), h('div',{class:'chips lvchips'}, [['auto','Auto'],['small','Small'],['medium','Medium'],['large','Large']].map(([k,l])=>h('button',{class:'chip',type:'button',onclick:()=>{ C.lines.forEach(x=>{ x.level = k; x.touched = false; }); drawCart(); }}, l)))) : null,
@@ -3718,7 +3897,8 @@ function cartPanel(withTitle){
       if (sh>0 || nt || carry) await saveInvoiceMeta(invNo, Object.assign({shipping:sh, note:nt}, carry ? {carry:true} : {}));
     });
     if (ok){
-      Object.assign(state.cart, {cid:'', lines:[], ship:'', note:'', newName:'', newHandle:'', newType:'', date:'', carry:null});
+      if (C.portalOrder) portalInvoiced(C.portalOrder, invNo);
+      Object.assign(state.cart, {cid:'', lines:[], ship:'', note:'', newName:'', newHandle:'', newType:'', date:'', carry:null, portalOrder:null});
       if (cartHost && cartHost.id!=='cartDock') closeSheet();
       drawCart(); toast('Created '+invNo+' · '+money(grand)); setTimeout(()=>openInvoice(invNo), 400);
     } else btn.disabled = false;
@@ -6613,6 +6793,7 @@ renderStatus(); renderTab();
     try { const can = user ? await user.can('data.write') : null; if (can===false){ state.canWrite = false; setBanner('You have view-only access. You can look at the data but not change it.'); } } catch(e){}
     state.status = 'live'; renderStatus();
     subscribe();
+    if (state.isAdmin) setTimeout(()=>loadPortal(true), 1500);
   } catch(e){
     state.status = 'offline'; renderStatus();
     setBanner('Could not connect to your data, so nothing you enter will be kept. Check your connection and reload the page.');

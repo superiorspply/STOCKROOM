@@ -1970,6 +1970,9 @@ function bucketChart(title, bk, fmt){
 }
 
 /* ---------- reports ---------- */
+// Which product a sale counts towards: its item, or for a custom line (no item) the name typed for it, so each
+// custom item gets its own row instead of all of them sharing the one "CUSTOM" code.
+const productKey = s => s.itemId || ((s.custom || s.sku==='CUSTOM') ? 'custom:'+String(s.name||'').trim().toLowerCase() : s.sku);
 function aggBy(sales, keyFn, labelFn){
   const m = new Map();
   for (const s of sales){
@@ -1989,7 +1992,7 @@ function barBlock(title, arr, subFn){
       r.sub ? h('div',{class:'bs'}, r.sub) : null)) : h('div',{class:'meta'},'Nothing yet.'));
 }
 function profitBlock(sales){
-  const rows = aggBy(sales, s=>s.itemId||s.sku, s=>s.name).map(e=>Object.assign(e,{profit:round2(e.rev-e.cost)})).sort((a,b)=>b.profit-a.profit);
+  const rows = aggBy(sales, productKey, s=>s.name).map(e=>Object.assign(e,{profit:round2(e.rev-e.cost)})).sort((a,b)=>b.profit-a.profit);
   const top = rows.slice(0,8); const max = Math.max(0, ...top.map(r=>r.profit));
   const sub = e=>fmtN(e.units)+' units · '+money(round2(e.rev))+' sales · '+(e.cost>0 ? pct(e.profit,e.rev)+'% margin' : 'no cost entered');
   const thin = rows.filter(r=>r.rev>0 && r.cost>0 && r.profit/r.rev<0.15).sort((a,b)=>a.profit/a.rev-b.profit/b.rev).slice(0,5);
@@ -2031,7 +2034,7 @@ function renderReports(){
   const prof = e => 'profit '+money(round2(e.rev-e.cost))+' · '+fmtN(e.units)+' units';
   host.append(profitBlock(sales));
   host.append(barBlock('Sales by category', aggBy(sales, s=>{ const it = itemMap[s.itemId]; return it ? catKey(it.category) : (s.custom ? 'custom' : 'gone'); }, (s,k)=>k==='gone' ? 'Deleted items' : k==='custom' ? 'Custom items' : catLabel(k)), prof));
-  host.append(barBlock('Best selling products', aggBy(sales, s=>s.itemId||s.sku, s=>s.name).slice(0,8), prof));
+  host.append(barBlock('Best selling products', aggBy(sales, productKey, s=>s.name).slice(0,8), prof));
   host.append(barBlock('Top customers', aggBy(sales, s=>s.customerId||'none', s=>s.customerName||'No customer').slice(0,8), e=>e.orders.size+' order'+(e.orders.size===1?'':'s')+' · profit '+money(round2(e.rev-e.cost))));
   host.append(barBlock('Sales by customer type', aggBy(sales, s=>{ if (!s.customerId) return 'none'; const c = custMap[s.customerId]; return c ? (c.type||'notset') : 'gone'; }, (s,k)=>k==='none' ? 'No customer' : k==='gone' ? 'Deleted customers' : k==='notset' ? 'Type not set' : ctypeLabel(k)), prof));
 }
@@ -3091,7 +3094,7 @@ function renderHome(){
   const prof = e => state.isAdmin ? fmtN(e.units)+' units · profit '+money(round2(e.rev-e.cost)) : fmtN(e.units)+' units';
   if (inRange.length){
     put.append(h('div',{style:'height:12px'}));
-    put.append(barBlock('Top sellers · '+periodName.toLowerCase(), aggBy(inRange, s=>s.itemId||s.sku, s=>s.name).slice(0,5), prof));
+    put.append(barBlock('Top sellers · '+periodName.toLowerCase(), aggBy(inRange, productKey, s=>s.name).slice(0,5), prof));
     put.append(barBlock('Top customers · '+periodName.toLowerCase(), aggBy(inRange, s=>s.customerId||'none', s=>s.customerName||'No customer').slice(0,5), e=>e.orders.size+' order'+(e.orders.size===1?'':'s')));
   }
   sec(R,5);

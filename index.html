@@ -581,6 +581,29 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:500;pa
 #tv .vstage .stop{position:absolute;right:2vw;top:2vh;background:rgba(28,28,33,.9);color:#fff;border:1px solid #27272e;border-radius:99px;padding:.8vh 1.4vw;font:inherit;font-size:1.6vh;cursor:pointer}
 @media (prefers-reduced-motion:reduce){#tv .runner .av{animation:none}#tv .runner{transition:none}}
 @media (prefers-reduced-motion:reduce){#tv .onair.on,#tv .feed .o.new,#tv .tick div,#tv .pop{animation:none}}
+
+/* Calm palette: red only for the main action on a screen; selections are neutral, no red glows */
+.tabs button[aria-selected="true"]{background:rgba(255,255,255,.1);color:var(--ink)}
+.chip[aria-pressed="true"],.tbtn[aria-pressed=true],.seg3 button[aria-pressed=true],#liveBtn.on,.cal-day.edge,.sbadge.large{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.cal-day.in,.szbtn.on{background:rgba(255,255,255,.1);border-color:var(--line)}
+.stat:first-child{background:var(--surface);border-color:var(--line);box-shadow:none}
+.invhero{background:var(--surface);border:1px solid var(--line);color:var(--ink);box-shadow:none}
+.btn.primary,.fab,.cartbar.has{background:var(--accent);box-shadow:none}
+.searchrow .btn.primary{background:var(--surface2);border-color:var(--line);color:var(--ink)}
+.mark{box-shadow:none}
+.sku{background:var(--surface2);border-color:var(--line);color:var(--ink)}
+.tbadge,.sbadge.medium,.szchip.tp{background:var(--surface2);border-color:var(--line);color:var(--ink)}
+.banner div{background:var(--surface2);border-color:var(--line)}
+.newbox{border-left-color:var(--line)}
+.sidebrand span,.top h1 .b2{color:var(--muted)}
+.field input:focus,.field select:focus,.field textarea:focus{outline-color:var(--muted);border-color:var(--muted)}
+.bf,.days i{background:#d6d6dc}
+.goalbar i{background:var(--ok)}
+.askb.user{background:var(--surface2);color:var(--ink)}
+.opmsg.me{background:var(--surface2)}
+.szl,.szbtn i{color:var(--muted)}
+.det a,details.sizes summary{color:var(--ink)}
+.btn.primary[data-cartid]{background:var(--ink);color:var(--bg)}
 </style>
 </head>
 <body>

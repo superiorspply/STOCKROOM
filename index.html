@@ -4449,14 +4449,31 @@ function openInvoiceReview(inv, source){
 
 /* ---------- purchasing ---------- */
 // purchases/<id>: what the company bought from a supplier. {no:'PO-0001', vendor, contact, ref (the supplier's own invoice #), date,
-// lines:[{itemId, name, sku, size, sizeType, cat, qty, cost, in}], shipping, fees, note, paid, paidOn, paidHow, received, receivedAt, at}.
+// lines:[{itemId, name, sku, size, sizeType, cat, qty, cost, in}], shipping, fees, note, payments:[{method, amount, at, note}], paid (true once paid in full), received, receivedAt, at}.
+// Purchases saved before split payments have only paid/paidHow/paidOn; puPays turns those into one payment.
 // Owners and admins only (like bills). Receiving a purchase adds its lines to inventory; a line's `in` marks it as added.
 const poLineTotal = l => round2(int(l.qty)*num(l.cost));
 const poSubtotal = p => round2((p.lines||[]).reduce((a,l)=>a+poLineTotal(l),0));
 const poTotal = p => round2(poSubtotal(p)+num(p.shipping)+num(p.fees));
 const poUnits = p => (p.lines||[]).reduce((a,l)=>a+int(l.qty),0);
 const poDay = p => p.date || localDay(p.at||nowIso());
-const buyPaidBadge = p => h('span',{class:'badge '+(p.paid ? 'b-in' : 'b-bad')}, p.paid ? 'Paid' : 'Unpaid');
+function puPays(p){ if (Array.isArray(p.payments)) return p.payments.filter(x=>x && num(x.amount)>0); return p.paid ? [{method:p.paidHow||'Paid', amount:poTotal(p), at:(p.paidOn||poDay(p))+'T12:00', note:''}] : []; }
+const puPaidAmt = p => round2(puPays(p).reduce((a,x)=>a+num(x.amount),0));
+const puBalance = p => Math.max(0, round2(poTotal(p)-puPaidAmt(p)));
+const puStatus = p => puBalance(p)<=0.004 ? 'paid' : puPaidAmt(p)>0.004 ? 'partial' : 'unpaid';
+const buyPaidBadge = p => { const st = puStatus(p); return h('span',{class:'badge '+(st==='paid' ? 'b-in' : st==='partial' ? 'b-q' : 'b-bad')}, st==='paid' ? 'Paid' : st==='partial' ? 'Partly paid · '+money(puBalance(p))+' left' : 'Unpaid'); };
+// One amount box per payment method with a Rest button, like Record payment on an invoice. due() is what is left to pay.
+function puPayRows(due, onChange){
+  const inputs = {};
+  const amt = m => Math.max(0, round2(num(inputs[m].value)));
+  const rows = PAY_METHODS.map(m=>{
+    const inp = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',placeholder:'0.00','aria-label':m+' amount'}); inputs[m] = inp; inp.addEventListener('input', onChange);
+    const rest = h('button',{class:'btn',type:'button',onclick:()=>{ const others = PAY_METHODS.filter(x=>x!==m).reduce((a,x)=>a+amt(x),0); const r = round2(due()-others); inp.value = r>0 ? String(r) : ''; onChange(); }},'Rest');
+    return h('div',{class:'payrow'}, h('span',{class:'paym'}, m), inp, rest);
+  });
+  return {rows, total:()=>round2(PAY_METHODS.reduce((a,m)=>a+amt(m),0)), entries:(at, note)=>PAY_METHODS.map(m=>({method:m, amount:amt(m), at, note})).filter(x=>x.amount>0)};
+}
+const puPaySum = (el, entered, due)=>{ const rem = round2(due-entered); el.textContent = entered>0 ? (rem>0.004 ? money(entered)+' paid · '+money(rem)+' still owed' : rem<-0.004 ? 'That is '+money(-rem)+' more than the total' : money(entered)+' paid · paid in full') : 'Enter an amount next to each way you paid.'; el.className = 'paysum'+(rem<-0.004 ? ' over' : ''); };
 const poRecvBadge = p => h('span',{class:'badge '+(p.received ? 'b-in' : 'b-q')}, p.received ? 'Received' : 'Not received');
 const poItemLabel = it => it.sku+' · '+it.name;
 function nextPoNo(){ let max = 0; for (const p of state.purchases||[]){ const m = /^PO-(\d+)$/.exec(p.no||''); if (m) max = Math.max(max, +m[1]); } return 'PO-'+String(max+1).padStart(4,'0'); }
@@ -4475,23 +4492,23 @@ function renderPurchasing(){
   const all = (state.purchases||[]).slice().sort((a,b)=>poDay(b).localeCompare(poDay(a)) || String(b.no||'').localeCompare(String(a.no||'')));
   const r = state.prange || (state.prange = {key:'all'});
   const bnd = rangeBounds(r), inRange = all.filter(p=>inBounds(poDay(p)+'T12:00', bnd));
-  const unpaid = all.filter(p=>!p.paid), waiting = all.filter(p=>!p.received);
+  const unpaid = all.filter(p=>puBalance(p)>0.004), waiting = all.filter(p=>!p.received);
   host.append(h('div',{class:'billtop'},
     h('div',{}, h('b',{}, 'Buying'), h('span',{}, 'What you buy from your suppliers. Receive a purchase to add it to your inventory.')),
     h('button',{class:'btn primary',type:'button',style:'white-space:nowrap',onclick:()=>openPurchaseForm()}, '+ New purchase')));
   if (!all.length){
     host.append(h('div',{class:'row wide billempty'}, h('b',{}, 'No purchases yet'),
-      h('p',{}, 'Record what you buy: pallets, shoes, squishys, anything. Add the supplier, the items, what each cost and shipping. You get a purchase order PDF for your records, can mark it paid, and receiving it adds the items to your inventory.'),
+      h('p',{}, 'Record what you buy: pallets, shoes, squishys, anything. Add the supplier, the items, what each cost and shipping. You get a purchase order PDF for your records, can record what you paid (split across Cash, Zelle, card and more), and receiving it adds the items to your inventory.'),
       h('button',{class:'btn primary',type:'button',onclick:()=>openPurchaseForm()}, '+ New purchase')));
     return;
   }
   host.append(rangeChips(r, renderList));
-  host.append(h('div',{class:'sum'}, stat(money(inRange.reduce((a,p)=>a+poTotal(p),0)), 'bought · '+rangeLabel(r)), stat(money(unpaid.reduce((a,p)=>a+poTotal(p),0)), 'unpaid ('+unpaid.length+')'), stat(String(waiting.length), 'not received yet')));
+  host.append(h('div',{class:'sum'}, stat(money(inRange.reduce((a,p)=>a+poTotal(p),0)), 'bought · '+rangeLabel(r)), stat(money(unpaid.reduce((a,p)=>a+puBalance(p),0)), 'still owed ('+unpaid.length+')'), stat(String(waiting.length), 'not received yet')));
   const v = state.pview || 'list';
   host.append(h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l))));
   if (v==='vendors'){
     const g = {};
-    for (const p of inRange){ const name = String(p.vendor||'').trim() || 'No supplier'; const k = name.toLowerCase(); const x = g[k] || (g[k] = {name, n:0, units:0, spent:0, owed:0, last:''}); x.n++; x.units += poUnits(p); x.spent += poTotal(p); if (!p.paid) x.owed += poTotal(p); if (poDay(p) > x.last) x.last = poDay(p); }
+    for (const p of inRange){ const name = String(p.vendor||'').trim() || 'No supplier'; const k = name.toLowerCase(); const x = g[k] || (g[k] = {name, n:0, units:0, spent:0, owed:0, last:''}); x.n++; x.units += poUnits(p); x.spent += poTotal(p); x.owed += puBalance(p); if (poDay(p) > x.last) x.last = poDay(p); }
     const rows = Object.values(g).sort((a,b)=>b.spent-a.spent);
     if (!rows.length){ host.append(h('p',{class:'empty'}, 'No purchases in these dates.')); return; }
     host.append(h('div',{class:'row wide'}, rows.map(x=>h('button',{class:'att billrow',type:'button',onclick:()=>{ state.pview = 'list'; state.pq = x.name==='No supplier' ? '' : x.name; renderList(); }},
@@ -4503,7 +4520,7 @@ function renderPurchasing(){
   host.append(h('div',{class:'chips'}, [['all','All'],['unpaid','Unpaid'],['waiting','Not received']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.pfilter = k; renderList(); }}, l))));
   const q = (state.pq||'').trim().toLowerCase();
   host.append(h('div',{class:'searchrow',style:'margin:0 0 10px'}, h('input',{class:'search',type:'search',placeholder:'Search supplier, PO #, item or notes',value:state.pq||'','aria-label':'Search purchases',oninput:e=>{ state.pq = e.target.value; clearTimeout(state.pqT); state.pqT = setTimeout(()=>{ renderList(); const s = host.querySelector('input[type=search]'); if (s){ s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); }})));
-  const list = (f==='all' ? inRange : all).filter(p=>(f==='all' || (f==='unpaid' && !p.paid) || (f==='waiting' && !p.received))
+  const list = (f==='all' ? inRange : all).filter(p=>(f==='all' || (f==='unpaid' && puBalance(p)>0.004) || (f==='waiting' && !p.received))
     && (!q || [p.vendor,p.no,p.ref,p.note].concat((p.lines||[]).map(l=>l.name+' '+(l.sku||''))).some(x=>String(x||'').toLowerCase().includes(q))));
   if (!list.length){ host.append(h('p',{class:'empty'}, f==='all' ? 'No purchases match these dates.' : 'Nothing here. Nice.')); return; }
   host.append(h('div',{class:'row wide'}, list.map(p=>h('button',{class:'att billrow',type:'button',onclick:()=>openPurchase(p.id)},
@@ -4518,7 +4535,7 @@ function openPurchaseForm(id, prefill){
   const p0 = id ? (state.purchases||[]).find(x=>x.id===id) : null;
   if (id && !p0) return;
   const blank = ()=>({itemId:'', name:'', sku:'', size:'', sizeType:'', cat:'other', qty:1, cost:0});
-  const P = JSON.parse(JSON.stringify(p0 || Object.assign({vendor:'', contact:'', ref:'', date:localDay(nowIso()), lines:[], shipping:0, fees:0, note:'', paid:false, paidOn:'', paidHow:''}, prefill||{})));
+  const P = JSON.parse(JSON.stringify(p0 || Object.assign({vendor:'', contact:'', ref:'', date:localDay(nowIso()), lines:[], shipping:0, fees:0, note:''}, prefill||{})));
   if (!P.lines.length) P.lines.push(blank());
   const items = state.items.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const byLabel = new Map(items.map(it=>[poItemLabel(it), it]));
@@ -4532,13 +4549,15 @@ function openPurchaseForm(id, prefill){
   const ship = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:num(P.shipping) ? String(P.shipping) : '',placeholder:'0'});
   const fees = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:num(P.fees) ? String(P.fees) : '',placeholder:'0'});
   const note = h('textarea',{rows:'2',placeholder:'Optional'}); note.value = P.note||'';
-  const paid = h('input',{type:'checkbox'}); paid.checked = !!P.paid;
-  const how = h('select',{}, PAY_METHODS.map(m=>h('option',{value:m},m))); how.value = P.paidHow && PAY_METHODS.includes(P.paidHow) ? P.paidHow : PAY_METHODS[0];
-  const paidOn = h('input',{type:'date',value:P.paidOn||localDay(nowIso())});
-  const payBox = h('div',{class:'grid2'}, field('Paid with', how), field('Paid on', paidOn)); payBox.hidden = !paid.checked;
-  paid.addEventListener('change', ()=>{ payBox.hidden = !paid.checked; });
+  // A new purchase can take what was paid up front, split across methods. Later payments go through Record payment.
+  const formTotal = ()=>round2(P.lines.filter(l=>l.name.trim() && int(l.qty)>0).reduce((a,l)=>a+poLineTotal(l),0)+num(ship.value)+num(fees.value));
+  const paySum = h('p',{class:'paysum'});
+  const pay = p0 ? null : puPayRows(formTotal, ()=>puPaySum(paySum, pay.total(), formTotal()));
+  const paidOn = h('input',{type:'date',value:localDay(nowIso())});
+  const payBox = p0 ? h('p',{class:'hint',style:'margin:0 0 12px'}, 'Payments are on the purchase page: Record payment.') : h('div',{class:'bkp',style:'margin:0 0 12px'},
+    h('div',{class:'hh',style:'margin:0 0 6px'}, 'What did you pay? (optional)'), pay.rows, field('Paid on', paidOn), paySum);
   const list = h('div',{}), totals = h('p',{style:'margin:0 0 8px;font-weight:600'}), err = h('p',{class:'err'});
-  const sum = ()=>{ const lines = P.lines.filter(l=>l.name.trim() && int(l.qty)>0); const sub = round2(lines.reduce((a,l)=>a+poLineTotal(l),0)); totals.textContent = lines.length+' line'+(lines.length===1?'':'s')+' · '+fmtN(lines.reduce((a,l)=>a+int(l.qty),0))+' units · total '+money(round2(sub+num(ship.value)+num(fees.value))); };
+  const sum = ()=>{ if (pay) puPaySum(paySum, pay.total(), formTotal()); const lines = P.lines.filter(l=>l.name.trim() && int(l.qty)>0); const sub = round2(lines.reduce((a,l)=>a+poLineTotal(l),0)); totals.textContent = lines.length+' line'+(lines.length===1?'':'s')+' · '+fmtN(lines.reduce((a,l)=>a+int(l.qty),0))+' units · total '+money(round2(sub+num(ship.value)+num(fees.value))); };
   ship.addEventListener('input', sum); fees.addEventListener('input', sum);
   const draw = ()=>{
     list.replaceChildren(...P.lines.map((l, n)=>{
@@ -4580,9 +4599,11 @@ function openPurchaseForm(id, prefill){
     err.textContent = '';
     const lines = P.lines.filter(l=>l.name.trim() && int(l.qty)>0).map(l=>({itemId:l.itemId||'', name:l.name.trim(), sku:l.sku||'', size:l.size||'', sizeType:l.size ? (l.sizeType||'') : '', cat:l.cat||'other', qty:int(l.qty), cost:round4(num(l.cost)), in:!!l.in}));
     if (!lines.length){ err.textContent = 'Add at least one item with a quantity.'; return; }
-    const isPaid = paid.checked;
-    const data = {vendor:vendor.value.trim(), contact:contact.value.trim(), ref:ref.value.trim(), date:date.value || localDay(nowIso()), lines, shipping:round2(num(ship.value)), fees:round2(num(fees.value)), note:note.value.trim(),
-      paid:isPaid, paidOn:isPaid ? (paidOn.value || localDay(nowIso())) : '', paidHow:isPaid ? how.value : '', updatedAt:nowIso()};
+    const data = {vendor:vendor.value.trim(), contact:contact.value.trim(), ref:ref.value.trim(), date:date.value || localDay(nowIso()), lines, shipping:round2(num(ship.value)), fees:round2(num(fees.value)), note:note.value.trim(), updatedAt:nowIso()};
+    data.payments = p0 ? puPays(p0) : pay.entries((paidOn.value || localDay(nowIso()))+'T12:00', '');
+    const tot = poTotal(data), got = round2(data.payments.reduce((a,x)=>a+x.amount,0));
+    if (!p0 && got > tot+0.005){ err.textContent = 'You entered '+money(got)+' paid, more than the '+money(tot)+' total. Lower an amount.'; return; }
+    data.paid = got >= tot-0.005 && got > 0;
     save.disabled = true;
     let pid = id;
     if (!p0){
@@ -4601,7 +4622,7 @@ function openPurchaseForm(id, prefill){
     p0 && p0.received ? h('p',{class:'hint',style:'margin:0 0 10px;color:var(--q)'}, 'This purchase is already in your inventory. Changing it here does not change your stock.') : null,
     list, addLine,
     h('div',{class:'grid2'}, field('Shipping ($)', ship), field('Other fees ($)', fees)),
-    h('label',{class:'chk'}, paid, h('span',{}, ' I paid for this')), payBox,
+    payBox,
     field('Notes', note),
     h('div',{class:'stickyfoot'}, totals, err, h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>p0 ? openPurchase(id) : closeSheet()}, 'Cancel'), save))), {noFocus:true});
 }
@@ -4610,8 +4631,8 @@ function poDoc(p){
   const tot = poTotal(p);
   return {no:p.no||'Purchase', name:p.vendor||'Supplier', handle:p.ref ? 'Their invoice # '+p.ref : '', phone:'', email:'', address:String(p.contact||'').trim().replace(/\s*\n\s*/g, ', '), date:poDay(p)+'T12:00',
     lines:(p.lines||[]).map(l=>({name:l.name, size:l.size, sizeType:l.sizeType, sku:l.sku, qty:int(l.qty), unitPrice:num(l.cost), total:poLineTotal(l)})),
-    subtotal:poSubtotal(p), shipping:num(p.shipping), fees:num(p.fees), total:tot, paid:!!p.paid, status:p.paid ? 'paid' : 'unpaid', balance:p.paid ? 0 : tot,
-    payments:p.paid ? [{method:p.paidHow||'Paid', amount:tot, at:(p.paidOn||poDay(p))+'T12:00'}] : [], note:p.note||'',
+    subtotal:poSubtotal(p), shipping:num(p.shipping), fees:num(p.fees), total:tot, paid:puStatus(p)==='paid', status:puStatus(p), balance:puBalance(p),
+    payments:puPays(p).map(x=>({method:x.method, amount:num(x.amount), at:x.at})), note:p.note||'',
     labels:{title:'Purchase order', to:'Supplier', each:'Cost each', thanks:'Purchase record', due:'Amount owed'}};
 }
 
@@ -4629,11 +4650,17 @@ function openPurchase(id){
   });
   const htmlBtn = h('button',{class:'btn',type:'button',onclick:async()=>{ if (!state.dl){ toast('Saving files is not available in this view.'); return; } try { await state.dl.save({filename:fname('html'), data:invoiceHtml(poDoc(p))}); } catch(e){ if (!(e && e.code==='declined')) toast('Could not save the page.'); } }}, 'Printable page');
   const recvBtn = p.received ? null : h('button',{class:'btn primary',type:'button',onclick:()=>openReceivePurchase(id)}, 'Receive into inventory');
-  const paidBtn = h('button',{class:'btn',type:'button',onclick:async()=>{
-    if (!p.paid){ openPurchasePaid(id); return; }
-    const upd = {paid:false, paidOn:'', paidHow:'', updatedAt:nowIso()};
-    if (await write(()=>state.db.doc('purchases/'+id).update(upd))){ poUpsert(id, upd); toast('Marked as unpaid'); openPurchase(id); }
-  }}, p.paid ? 'Mark as unpaid' : 'Mark as paid');
+  const bal = puBalance(p), pays = puPays(p);
+  const paidBtn = bal>0.004 ? h('button',{class:'btn',type:'button',onclick:()=>openPurchasePayment(id)}, 'Record payment') : null;
+  const removePay = i=>confirmSheet('Remove payment', 'Remove the '+money(num(pays[i].amount))+' '+pays[i].method+' payment?', 'Remove', async()=>{
+    const left = pays.filter((x,j)=>j!==i), upd = {payments:left, paid:round2(left.reduce((a,x)=>a+num(x.amount),0)) >= poTotal(p)-0.005 && left.length>0, updatedAt:nowIso()};
+    const ok = await write(()=>state.db.doc('purchases/'+id).update(upd));
+    if (ok){ poUpsert(id, upd); setTimeout(()=>openPurchase(id), 0); }
+    return ok;
+  });
+  const payList = h('div',{style:'margin:0 0 10px'}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Payments'),
+    pays.length ? pays.map((x,i)=>h('div',{class:'payline'}, h('span',{}, x.method+' · '+fmtDate(x.at)+(x.note ? ' · '+x.note : '')), h('span',{}, h('b',{}, money(num(x.amount))), h('button',{class:'linkdanger',type:'button',style:'padding:0 0 0 10px',onclick:()=>removePay(i)}, 'Remove')))) : h('p',{class:'hint',style:'margin:0'}, 'Nothing paid yet.'),
+    pays.length ? h('div',{class:'payline',style:'font-weight:700'}, h('span',{}, bal>0.004 ? 'Still owed' : 'Paid in full'), h('span',{}, money(bal))) : null);
   const again = h('button',{class:'btn',type:'button',onclick:()=>openPurchaseForm(null, {vendor:p.vendor||'', contact:p.contact||'', lines:(p.lines||[]).map(l=>Object.assign({}, l, {in:false})), shipping:0, fees:0})}, 'Buy again');
   const del = h('button',{class:'linkdanger',type:'button',onclick:()=>confirmSheet('Delete '+(p.no||'this purchase')+'?', p.received ? 'The purchase record is deleted. The stock it added stays in your inventory.' : 'The purchase record is deleted. Your inventory does not change.', 'Delete', async()=>{
     const ok = await write(()=>state.db.doc('purchases/'+id).delete());
@@ -4649,26 +4676,40 @@ function openPurchase(id){
     h('p',{class:'hint',style:'margin:0 0 8px'}, [fmtDate(poDay(p)+'T12:00'), p.ref ? 'their invoice #'+p.ref : ''].filter(Boolean).join(' · ')),
     p.contact ? h('p',{class:'hint',style:'margin:0 0 8px;white-space:pre-line'}, p.contact) : null,
     h('div',{class:'billbadges',style:'margin:0 0 10px'}, buyPaidBadge(p), poRecvBadge(p),
-      p.paid ? h('span',{class:'hint',style:'margin:0'}, [p.paidHow, p.paidOn ? fmtDate(p.paidOn+'T12:00') : ''].filter(Boolean).join(' · ')) : null,
       p.received && p.receivedAt ? h('span',{class:'hint',style:'margin:0'}, 'in stock since '+fmtDate(p.receivedAt)) : null),
     h('div',{class:'panel one',style:'padding:0 12px;margin:0 0 10px'}, lines),
     h('div',{style:'margin:0 0 10px'}, tl('Items', money(poSubtotal(p))), num(p.shipping) ? tl('Shipping', money(num(p.shipping))) : null, num(p.fees) ? tl('Other fees', money(num(p.fees))) : null, tl('Total', money(poTotal(p)), true)),
+    payList,
     p.note ? h('p',{style:'margin:0 0 10px;white-space:pre-line'}, h('b',{}, 'Notes '), p.note) : null,
     h('div',{style:'display:grid;gap:8px;margin-top:14px'}, recvBtn, pdfBtn,
       h('div',{class:'grid2',style:'gap:8px'}, htmlBtn, paidBtn, h('button',{class:'btn',type:'button',onclick:()=>openPurchaseForm(id)}, 'Edit'), again), del)), {noFocus:true});
 }
 
-function openPurchasePaid(id){
+// Record payment on a purchase: an amount per method (Cash, Zelle, card…), any part of what is still owed.
+function openPurchasePayment(id){
   const p = (state.purchases||[]).find(x=>x.id===id); if (!p) return;
-  const how = h('select',{}, PAY_METHODS.map(m=>h('option',{value:m},m)));
-  const last = (state.purchases||[]).filter(x=>x.paid && x.paidHow && x.vendor===p.vendor).sort((a,b)=>String(b.paidOn).localeCompare(String(a.paidOn)))[0];
-  if (last && PAY_METHODS.includes(last.paidHow)) how.value = last.paidHow;
+  const due = puBalance(p), sumEl = h('p',{class:'paysum'}), err = h('p',{class:'err'});
+  const save = h('button',{class:'btn primary',type:'button'}, 'Save payment');
+  const upd = ()=>{ puPaySum(sumEl, pay.total(), due); save.disabled = !(pay.total()>0); };
+  const pay = puPayRows(()=>due, upd);
   const on = h('input',{type:'date',value:localDay(nowIso())});
-  const go = h('button',{class:'btn primary',type:'button',onclick:async()=>{
-    go.disabled = true; const upd = {paid:true, paidHow:how.value, paidOn:on.value || localDay(nowIso()), updatedAt:nowIso()};
-    if (await write(()=>state.db.doc('purchases/'+id).update(upd))){ poUpsert(id, upd); toast('Marked as paid'); openPurchase(id); } else go.disabled = false;
-  }}, 'Mark as paid');
-  poSheet('Paid '+money(poTotal(p)), h('div',{}, field('Paid with', how), field('Paid on', on), h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>openPurchase(id)}, 'Back'), go)), {noFocus:true});
+  const note = h('input',{type:'text',placeholder:'Reference or note (optional)',autocomplete:'off'});
+  save.addEventListener('click', async ()=>{
+    err.textContent = ''; const got = pay.total();
+    if (!(got>0)){ err.textContent = 'Enter an amount.'; return; }
+    if (got > due+0.005){ err.textContent = 'That is more than the '+money(due)+' still owed. Lower an amount.'; return; }
+    save.disabled = true;
+    const payments = puPays(p).concat(pay.entries((on.value || localDay(nowIso()))+'T12:00', note.value.trim()));
+    const data = {payments, paid:round2(due-got) <= 0.004, updatedAt:nowIso()};
+    if (await write(()=>state.db.doc('purchases/'+id).update(data))){ poUpsert(id, data); toast(data.paid ? 'Paid in full' : money(got)+' recorded · '+money(round2(due-got))+' still owed'); openPurchase(id); }
+    else save.disabled = false;
+  });
+  upd();
+  poSheet('Record payment', h('div',{},
+    h('p',{style:'margin:0 0 10px'}, h('span',{class:'sku'}, p.no||''), ' ', p.vendor||'No supplier'),
+    h('div',{class:'sum psum'}, stat(money(poTotal(p)),'purchase total'), stat(money(puPaidAmt(p)),'paid so far'), stat(money(due),'still owed')),
+    h('div',{class:'hh',style:'margin:0 0 6px'}, 'How did you pay?'), pay.rows, h('div',{class:'grid2'}, field('Paid on', on), field('Note', note)), sumEl, err,
+    h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>openPurchase(id)}, 'Back'), save)), {noFocus:true});
 }
 
 function openReceivePurchase(id){

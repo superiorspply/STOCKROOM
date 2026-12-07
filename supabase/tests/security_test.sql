@@ -133,6 +133,18 @@ select t.ok(t.count($$select * from public.docs where coll = 'bills'$$) = 0 and 
 select t.fails($$insert into storage.objects(bucket_id, name) select 'bills', v || '/x.pdf' from ids where k = 'A'$$, 'another company cannot upload into A''s bills');
 select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
 select t.ok(t.count($$select * from public.docs where coll = 'bills'$$) = 1, 'admin can see bills');
+-- Purchases: what the company bought and what it cost, owners and admins only.
+select t.works($$insert into public.docs(company_id, coll, id, data) select v::uuid, 'purchases', 'p1', '{"vendor":"Plug","lines":[{"name":"Pallet","qty":1,"cost":900}]}' from ids where k = 'A'$$, 'admin can add a purchase');
+select t.ok(public.is_private_doc('purchases', 'p1'), 'purchases are kept out of the live updates other roles hear');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok(t.count($$select * from public.docs where coll = 'purchases'$$) = 0, 'staff cannot see purchases');
+select t.fails($$insert into public.docs(company_id, coll, id) select v::uuid, 'purchases', 'p2' from ids where k = 'A'$$, 'staff cannot add purchases');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.ok(t.count($$select * from public.docs where coll = 'purchases'$$) = 0, 'another company cannot see A''s purchases');
+select t.fails($$insert into public.docs(company_id, coll, id) select v::uuid, 'purchases', 'p3' from ids where k = 'A'$$, 'another company cannot add A''s purchases');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok(t.count($$select * from public.docs where coll = 'purchases'$$) = 1, 'owner can see purchases');
+select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
 select t.works($$update public.docs set data = data || '{"paid":true}' where coll = 'bills' and id = 'b1'$$, 'admin can mark a bill paid');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select t.ok((select name from public.companies) = 'Acme', 'company name unchanged by outsiders');

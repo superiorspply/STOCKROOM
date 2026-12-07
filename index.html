@@ -248,6 +248,9 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
   .hcol{display:contents}
 }
 .tabs button[hidden]{display:none}
+.tl-short{display:none}
+@media (max-width:999px){.tabs .tl-long{display:none}.tabs .tl-short{display:inline}}
+@media (max-width:420px){.tabs{gap:1px;padding:5px 4px}.tabs button{font-size:10px;letter-spacing:-.2px}}
 .szchip.tp{background:var(--accent-soft);border-color:rgba(229,25,43,.35);color:var(--accent-text)}
 .psum .stat{padding:10px}.psum .stat b{font-size:16px;white-space:nowrap}
 .paybox{border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0;background:var(--surface2)}
@@ -600,6 +603,7 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
   <button role="tab" data-tab="customers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .7 3.5 2.5 3.5 5.7"/></svg>Customers</button>
   <button role="tab" data-tab="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>Orders</button>
   <button role="tab" data-tab="sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2Z"/><path d="M9 8h6M9 12h6"/></svg>Sales</button>
+  <button role="tab" data-tab="purchases" aria-label="Purchasing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H7"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg><span class="tl-long">Purchasing</span><span class="tl-short">Buying</span></button>
   <button role="tab" data-tab="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
 </nav>
 <div id="modalRoot"></div>
@@ -741,6 +745,7 @@ function subscribe(){
     if (d.exists){ const v = d.data() || {}; if (num(v.medium)>=2 && num(v.large)>num(v.medium)) state.orderQty = {medium:int(v.medium), large:int(v.large)}; }
   }, ()=>{});
   if (state.isAdmin) state.db.collection('bills').onSnapshot(snap=>{ state.bills = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderBillsIfOpen(); }, ()=>{ state.bills = []; });
+  if (state.isAdmin) state.db.collection('purchases').onSnapshot(snap=>{ state.purchases = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.purchases = []; });
   if (state.isAdmin) state.db.doc('settings/stockx').onSnapshot(d=>{ state.stockx = d.exists ? (d.data()||{}) : null; }, ()=>{});
   state.db.collection('employees').onSnapshot(snap=>{ state.employees = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.employees = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{ state.loaded.employees = true; });
   state.db.collection('shifts').onSnapshot(snap=>{ state.shifts = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.shifts = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{});
@@ -1234,6 +1239,7 @@ const longDate = iso => new Date(iso||Date.now()).toLocaleDateString(undefined,{
 const payDue = d => !!d.payLink && round2((d.prev||[]).length ? d.owed : d.balance) > 0.004;
 const linkHost = u => { try { return new URL(u).hostname.replace(/^www\./,''); } catch(e){ return ''; } };
 function invoiceHtml(d){
+  const L = Object.assign({title:'Invoice', to:'Billed to', each:'Price each', thanks:'Thank you for your business.', due:'Balance due'}, d.labels);
   const rows = d.lines.map(s=>`<tr><td><div class="n">${esc(lineName(s))}</div>${skuText(s) ? '<div class="k">'+esc(skuText(s))+'</div>' : ''}</td><td class="r">${esc(fmtN(s.qty))}</td><td class="r">${esc(money(s.unitPrice))}</td><td class="r b">${esc(money(s.total))}</td></tr>`).join('');
   const biz = String(state.business||'').split('\n').map(x=>x.trim()).filter(Boolean).map(esc).join('<br>');
   const bill = [d.handle, d.phone, d.email].filter(Boolean).map(esc).join('<br>') + (d.address ? '<br>'+esc(d.address).replace(/\n/g,'<br>') : '') + (d.track ? '<br><b>Tracking:</b> '+esc(d.track) : '');
@@ -1260,17 +1266,18 @@ td{padding:13px 14px;font-size:14px;vertical-align:top}tbody tr:nth-child(odd) t
 .ft{background:#0e0e11;color:#9a9aa6;font-size:12px;padding:16px 44px;display:flex;justify-content:space-between;border-top:5px solid #e5192b}
 @media print{body{background:#fff}.bar{display:none}.pg{max-width:none}}
 @media (max-width:560px){.hd,.info,.bot{flex-direction:column}.hd .red{width:100%;height:40%;top:auto;clip-path:polygon(0 30%,100% 0,100% 100%,0 100%)}.due{text-align:left}.tot{width:100%}.hd,.info,.tb,.bot,.ft{padding-left:20px;padding-right:20px}}`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Invoice ${esc(d.no)}</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&display=swap"><style>${css}</style></head><body><div class="pg">
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(L.title)} ${esc(d.no)}</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&display=swap"><style>${css}</style></head><body><div class="pg">
 <div class="bar"><button onclick="window.print()">Print</button></div>
-<div class="hd"><div class="red"></div><div class="brand"><img src="${LOGO}" alt="" style="width:62px;height:62px;border-radius:14px;display:block;margin-bottom:14px"><h1>${esc(BRAND())}</h1><div class="x">x Stockroom</div><div class="biz">${biz}</div></div><div class="meta"><div class="t">Invoice</div><div class="no">${esc(d.no)}</div><div class="dt">${esc(longDate(d.date))}</div></div></div>
-<div class="info"><div><div class="lbl">Billed to</div><div class="who">${esc(d.name)}</div><div class="det">${bill}</div></div><div class="due"><span class="pill">${STATUS_LABEL[d.status]}</span><div class="amt">${esc(money((d.prev||[]).length ? d.owed : d.paid ? d.total : d.balance))}</div><div class="lbl" style="margin:6px 0 0">${(d.prev||[]).length ? 'Total owed' : d.paid?'Total paid':'Balance due'}</div>${payDue(d) ? '<a class="paynow" href="'+esc(d.payLink)+'" target="_blank" rel="noopener">Pay now<small>'+esc(linkHost(d.payLink))+'</small></a>' : ''}</div></div>
-<div class="tb"><table><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Price each</th><th class="r">Total</th></tr></thead><tbody>${rows}</tbody></table></div>
-<div class="bot"><div class="note">${d.note ? '<b>Notes</b>'+esc(d.note) : ''}</div><div class="tot"><div class="l"><span>Subtotal</span><span>${esc(money(d.subtotal))}</span></div>${d.shipping>0 ? '<div class="l"><span>Shipping</span><span>'+esc(money(d.shipping))+'</span></div>' : ''}<div class="g"><span>Total</span><b>${esc(money(d.total))}</b></div>${(d.payments||[]).map(p=>'<div class="l"><span>Paid · '+esc(p.method)+' · '+esc(fmtDate(p.at))+'</span><span>-'+esc(money(p.amount))+'</span></div>').join('')}${(d.payments||[]).length ? '<div class="l" style="font-weight:700"><span>'+(d.paid ? 'Paid in full' : 'Balance due')+'</span><span>'+esc(money(d.balance))+'</span></div>' : ''}${(d.prev||[]).length ? d.prev.map(v=>'<div class="l"><span>Previous balance · '+esc(v.no)+' · '+esc(fmtDate(v.at))+'</span><span>'+esc(money(v.balance))+'</span></div>').join('')+'<div class="l" style="font-weight:700;font-size:16px;padding-bottom:14px"><span>Total owed</span><span>'+esc(money(d.owed))+'</span></div>' : ''}</div></div>
-<div class="ft"><span>Thank you for your business.</span><span>${esc(d.no)}</span></div></div></body></html>`;
+<div class="hd"><div class="red"></div><div class="brand"><img src="${LOGO}" alt="" style="width:62px;height:62px;border-radius:14px;display:block;margin-bottom:14px"><h1>${esc(BRAND())}</h1><div class="x">x Stockroom</div><div class="biz">${biz}</div></div><div class="meta"><div class="t">${esc(L.title)}</div><div class="no">${esc(d.no)}</div><div class="dt">${esc(longDate(d.date))}</div></div></div>
+<div class="info"><div><div class="lbl">${esc(L.to)}</div><div class="who">${esc(d.name)}</div><div class="det">${bill}</div></div><div class="due"><span class="pill">${STATUS_LABEL[d.status]}</span><div class="amt">${esc(money((d.prev||[]).length ? d.owed : d.paid ? d.total : d.balance))}</div><div class="lbl" style="margin:6px 0 0">${(d.prev||[]).length ? 'Total owed' : d.paid?'Total paid':esc(L.due)}</div>${payDue(d) ? '<a class="paynow" href="'+esc(d.payLink)+'" target="_blank" rel="noopener">Pay now<small>'+esc(linkHost(d.payLink))+'</small></a>' : ''}</div></div>
+<div class="tb"><table><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">${esc(L.each)}</th><th class="r">Total</th></tr></thead><tbody>${rows}</tbody></table></div>
+<div class="bot"><div class="note">${d.note ? '<b>Notes</b>'+esc(d.note) : ''}</div><div class="tot"><div class="l"><span>Subtotal</span><span>${esc(money(d.subtotal))}</span></div>${d.shipping>0 ? '<div class="l"><span>Shipping</span><span>'+esc(money(d.shipping))+'</span></div>' : ''}${d.fees>0 ? '<div class="l"><span>Other fees</span><span>'+esc(money(d.fees))+'</span></div>' : ''}<div class="g"><span>Total</span><b>${esc(money(d.total))}</b></div>${(d.payments||[]).map(p=>'<div class="l"><span>Paid · '+esc(p.method)+' · '+esc(fmtDate(p.at))+'</span><span>-'+esc(money(p.amount))+'</span></div>').join('')}${(d.payments||[]).length ? '<div class="l" style="font-weight:700"><span>'+(d.paid ? 'Paid in full' : 'Balance due')+'</span><span>'+esc(money(d.balance))+'</span></div>' : ''}${(d.prev||[]).length ? d.prev.map(v=>'<div class="l"><span>Previous balance · '+esc(v.no)+' · '+esc(fmtDate(v.at))+'</span><span>'+esc(money(v.balance))+'</span></div>').join('')+'<div class="l" style="font-weight:700;font-size:16px;padding-bottom:14px"><span>Total owed</span><span>'+esc(money(d.owed))+'</span></div>' : ''}</div></div>
+<div class="ft"><span>${esc(L.thanks)}</span><span>${esc(d.no)}</span></div></div></body></html>`;
 }
 
 function makeInvoicePdf(d){
   const J = window.jspdf && window.jspdf.jsPDF; if (!J) throw new Error('nolib');
+  const L = Object.assign({title:'Invoice', to:'Billed to', each:'Price each', thanks:'Thank you for your business', due:'Balance due'}, d.labels);
   const doc = new J({unit:'pt', format:'letter'}); const W = 612, H = 792, M = 40;
   const RED = [229,25,43], INK = [14,14,17], MUTE = [138,138,150], BODY = [74,74,85], ZEB = [245,245,247], WHITE = [255,255,255];
   const fill = c => doc.setFillColor(c[0],c[1],c[2]); const ink = c => doc.setTextColor(c[0],c[1],c[2]);
@@ -1284,13 +1291,13 @@ function makeInvoicePdf(d){
   ink([255,90,100]); font('bold',14); doc.text('x Stockroom', BX, 90);
   ink([195,195,204]); font('normal',9);
   String(state.business||'').split('\n').map(x=>ascii(x.trim())).filter(Boolean).slice(0,4).forEach((t,n)=>doc.text(t, M, 118+n*12));
-  ink(WHITE); font('bold',13); doc.text('Invoice', 452, 70);
+  ink(WHITE); font('bold',13); doc.text(L.title, 452, 70);
   font('bold',21); doc.text(ascii(d.no), 452, 98);
   font('normal',10); doc.text(ascii(longDate(d.date)), 452, 118);
 
   // bill to + amount
   let y = 204;
-  ink(MUTE); font('bold',9); doc.text('Billed to', M, y);
+  ink(MUTE); font('bold',9); doc.text(L.to, M, y);
   ink(INK); font('bold',16); doc.text(ascii(d.name), M, y+20);
   ink(BODY); font('normal',10);
   const bill = [d.handle, d.phone, d.email].filter(Boolean).map(ascii).concat(d.address ? doc.splitTextToSize(ascii(d.address), 250) : []).concat(d.track ? ['Tracking: '+ascii(d.track)] : []);
@@ -1299,7 +1306,7 @@ function makeInvoicePdf(d){
   ink(WHITE); font('bold',10); doc.text(STATUS_LABEL[d.status], W-M-pillW/2, y+4, {align:'center'});
   const hasPrev = (d.prev||[]).length > 0;
   ink(INK); font('bold',28); doc.text(ascii(money(hasPrev ? d.owed : d.paid ? d.total : d.balance)), W-M, y+46, {align:'right'});
-  ink(MUTE); font('normal',9); doc.text(hasPrev ? 'Total owed' : d.paid ? 'Total paid' : 'Balance due', W-M, y+62, {align:'right'});
+  ink(MUTE); font('normal',9); doc.text(hasPrev ? 'Total owed' : d.paid ? 'Total paid' : L.due, W-M, y+62, {align:'right'});
   if (payDue(d)){
     const bw2 = 120, bx2 = W-M-bw2, by2 = y+74;
     fill(RED); doc.roundedRect(bx2, by2, bw2, 26, 8, 8, 'F');
@@ -1314,7 +1321,7 @@ function makeInvoicePdf(d){
   function head(){
     fill(INK); doc.roundedRect(M, y, W-2*M, 26, 6, 6, 'F');
     ink(WHITE); font('bold',9); doc.text('Item', M+12, y+17);
-    doc.text('Qty', C.qty, y+17, {align:'right'}); doc.text('Price each', C.price, y+17, {align:'right'}); doc.text('Total', C.total, y+17, {align:'right'});
+    doc.text('Qty', C.qty, y+17, {align:'right'}); doc.text(L.each, C.price, y+17, {align:'right'}); doc.text('Total', C.total, y+17, {align:'right'});
     y += 32;
   }
   function pageTop(){
@@ -1339,13 +1346,14 @@ function makeInvoicePdf(d){
 
   // totals + notes
   const bx = 330, bw = W-M-bx; const pays = d.payments||[]; const prev = d.prev||[];
-  const need = (d.shipping>0 ? 108 : 90) + (pays.length ? pays.length*18+30 : 0) + (prev.length ? prev.length*18+34 : 0);
+  const need = (d.shipping>0 ? 108 : 90) + (d.fees>0 ? 20 : 0) + (pays.length ? pays.length*18+30 : 0) + (prev.length ? prev.length*18+34 : 0);
   if (y + 24 + need > H - 50) pageTop(); else y += 24;
   const top = y;
   fill(ZEB); doc.roundedRect(bx, y, bw, need-4, 10, 10, 'F');
   ink(BODY); font('normal',10); y += 22;
   doc.text('Subtotal', bx+16, y); doc.text(ascii(money(d.subtotal)), bx+bw-16, y, {align:'right'});
   if (d.shipping>0){ y += 20; doc.text('Shipping', bx+16, y); doc.text(ascii(money(d.shipping)), bx+bw-16, y, {align:'right'}); }
+  if (d.fees>0){ y += 20; doc.text('Other fees', bx+16, y); doc.text(ascii(money(d.fees)), bx+bw-16, y, {align:'right'}); }
   y += 14; fill(RED); doc.roundedRect(bx, y, bw, 40, 10, 10, 'F');
   ink(WHITE); font('bold',12); doc.text('Total', bx+16, y+25); font('bold',17); doc.text(ascii(money(d.total)), bx+bw-16, y+26, {align:'right'});
   if (pays.length){
@@ -1367,7 +1375,7 @@ function makeInvoicePdf(d){
   const pages = doc.getNumberOfPages();
   for (let n=1;n<=pages;n++){
     doc.setPage(n); fill(RED); doc.rect(0,H-8,W,8,'F');
-    ink(MUTE); font('normal',8.5); doc.text('Thank you for your business', M, H-22);
+    ink(MUTE); font('normal',8.5); doc.text(L.thanks, M, H-22);
     doc.text(ascii(d.no)+'   Page '+n+' of '+pages, W-M, H-22, {align:'right'});
   }
   return doc.output('blob');
@@ -4355,6 +4363,12 @@ function openInvoiceReview(inv, source){
   const sum = h('p',{style:'margin:0 0 10px;font-weight:600'});
   const err = h('p',{class:'err'});
   const go = h('button',{class:'btn primary',type:'button'},'Add to inventory');
+  // Also keep a record of the buy in Purchasing (owners and admins).
+  const keepPo = h('input',{type:'checkbox'}); keepPo.checked = !!state.isAdmin;
+  const poVendor = h('input',{type:'text',value:String(inv.supplier||''),placeholder:'Supplier name',autocomplete:'off','aria-label':'Supplier'});
+  const poBox = state.isAdmin ? h('div',{class:'bkp',style:'margin:0 0 12px'}, h('label',{class:'chk',style:'margin:0 0 8px'}, keepPo, h('span',{}, ' Also save this as a purchase in Purchasing')), field('Supplier', poVendor)) : null;
+  keepPo.addEventListener('change', ()=>{ poVendor.disabled = !keepPo.checked; });
+  const bought = []; let poId = null;
   const redrawSum = ()=>{
     const on = lines.filter(l=>l.include && l.qty>0 && l.name);
     const n = on.filter(l=>l.target==='new').length;
@@ -4399,20 +4413,31 @@ function openInvoiceReview(inv, source){
       let ok;
       if (l.target==='new'){
         const t = nowIso();
-        ok = await write(()=>state.db.collection('items').doc().set({sku:freshSku(), name:l.name, category:catLabel(l.cat), qty:l.qty, cost:l.cost, price:0, priceMedium:null, priceLarge:null, tiers:[], caseQty:null, location:'', notes:[inv.supplier ? 'From '+inv.supplier : '', l.code ? 'Supplier code '+l.code : ''].filter(Boolean).join(' · '), queued:false, photoId:'', sizes:null, sizeType:null, styleCode:'', source:'invoice', createdAt:t, updatedAt:t}));
+        const iref = state.db.collection('items').doc(), isku = freshSku();
+        ok = await write(()=>iref.set({sku:isku, name:l.name, category:catLabel(l.cat), qty:l.qty, cost:l.cost, price:0, priceMedium:null, priceLarge:null, tiers:[], caseQty:null, location:'', notes:[inv.supplier ? 'From '+inv.supplier : '', l.code ? 'Supplier code '+l.code : ''].filter(Boolean).join(' · '), queued:false, photoId:'', sizes:null, sizeType:null, styleCode:'', source:'invoice', createdAt:t, updatedAt:t}));
+        if (ok) bought.push({itemId:iref.id, name:l.name, sku:isku, size:'', sizeType:'', cat:l.cat, qty:l.qty, cost:l.cost, in:true});
       } else {
         const base = running[l.target] || state.items.find(i=>i.id===l.target);
         if (!base){ err.textContent = 'One of the matched items no longer exists. Pick it again.'; break; }
         const upd = {qty:(base.qty||0)+l.qty, updatedAt:nowIso()};
         if (l.cost>0) upd.cost = avgCost(base, l.qty, l.cost);
         ok = await write(()=>state.db.doc('items/'+l.target).update(upd));
-        if (ok) running[l.target] = Object.assign({}, base, upd);
+        if (ok){ running[l.target] = Object.assign({}, base, upd); bought.push({itemId:base.id, name:base.name, sku:base.sku, size:'', sizeType:'', cat:catKey(base.category), qty:l.qty, cost:l.cost, in:true}); }
       }
       if (!ok){ err.textContent = 'Stopped after '+done+' of '+on.length+' lines. The saved lines are in your inventory; untick them before trying again.'; break; }
       l.include = false; done++;
     }
+    if (keepPo.checked && state.isAdmin && bought.length){
+      const t = nowIso(), day = /^\d{4}-\d\d-\d\d$/.test(String(inv.invoice_date||'')) ? inv.invoice_date : localDay(t);
+      const data = {vendor:poVendor.value.trim(), ref:String(inv.invoice_number||'').trim(), date:day, lines:bought.slice(), received:true, receivedAt:t, updatedAt:t};
+      if (!poId){
+        Object.assign(data, {no:nextPoNo(), contact:'', shipping:0, fees:0, note:source==='invoice' ? 'Brought in from a scanned invoice.' : 'Brought in from a spreadsheet.', paid:false, paidOn:'', paidHow:'', at:t});
+        const pref = state.db.collection('purchases').doc();
+        if (await write(()=>pref.set(data))){ poId = pref.id; poUpsert(poId, data); }
+      } else if (await write(()=>state.db.doc('purchases/'+poId).update(data))) poUpsert(poId, data);
+    }
     go.textContent = 'Add to inventory';
-    if (done===on.length){ closeSheet(); toast('Added '+done+' line'+(done>1?'s':'')+' to inventory'); state.tab = 'inventory'; renderTab(); }
+    if (done===on.length){ closeSheet(); toast('Added '+done+' line'+(done>1?'s':'')+' to inventory'+(poId ? ' and saved it in Purchasing' : '')); state.tab = 'inventory'; renderTab(); }
     else { draw(); go.disabled = false; }
   });
   draw();
@@ -4421,7 +4446,288 @@ function openInvoiceReview(inv, source){
     head ? h('p',{style:'margin:0 0 4px;font-weight:600'}, head) : null,
     inv.warning ? h('p',{class:'hint',style:'margin:0 0 8px;color:var(--q)'}, inv.warning) : null,
     h('p',{class:'hint',style:'margin:0 0 12px'}, lines.length ? 'Check each line. Matched lines add to the item you already have and update its average cost. New items are marked Needs photo & price so you can finish them later.' : 'No product lines were found.'),
-    list, h('div',{class:'stickyfoot'}, sum, err, h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:closeSheet},'Cancel'), go))), {noFocus:true});
+    poBox, list, h('div',{class:'stickyfoot'}, sum, err, h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:closeSheet},'Cancel'), go))), {noFocus:true});
+}
+
+/* ---------- purchasing ---------- */
+// purchases/<id>: what the company bought from a supplier. {no:'PO-0001', vendor, contact, ref (the supplier's own invoice #), date,
+// lines:[{itemId, name, sku, size, sizeType, cat, qty, cost, in}], shipping, fees, note, paid, paidOn, paidHow, received, receivedAt, at}.
+// Owners and admins only (like bills). Receiving a purchase adds its lines to inventory; a line's `in` marks it as added.
+const poLineTotal = l => round2(int(l.qty)*num(l.cost));
+const poSubtotal = p => round2((p.lines||[]).reduce((a,l)=>a+poLineTotal(l),0));
+const poTotal = p => round2(poSubtotal(p)+num(p.shipping)+num(p.fees));
+const poUnits = p => (p.lines||[]).reduce((a,l)=>a+int(l.qty),0);
+const poDay = p => p.date || localDay(p.at||nowIso());
+const buyPaidBadge = p => h('span',{class:'badge '+(p.paid ? 'b-in' : 'b-bad')}, p.paid ? 'Paid' : 'Unpaid');
+const poRecvBadge = p => h('span',{class:'badge '+(p.received ? 'b-in' : 'b-q')}, p.received ? 'Received' : 'Not received');
+const poItemLabel = it => it.sku+' · '+it.name;
+function nextPoNo(){ let max = 0; for (const p of state.purchases||[]){ const m = /^PO-(\d+)$/.exec(p.no||''); if (m) max = Math.max(max, +m[1]); } return 'PO-'+String(max+1).padStart(4,'0'); }
+function poVendors(){
+  const m = {};
+  for (const p of state.purchases||[]){ const v = String(p.vendor||'').trim(); if (!v) continue; const k = v.toLowerCase(); if (!m[k] || poDay(p) > m[k].date) m[k] = {name:v, contact:p.contact||'', date:poDay(p)}; }
+  return Object.values(m).sort((a,b)=>a.name.localeCompare(b.name));
+}
+// Keep the list current straight after a save, before the live update arrives.
+function poUpsert(id, data){ const L = state.purchases || (state.purchases = []); const i = L.findIndex(x=>x.id===id); const v = Object.assign({}, i>=0 ? L[i] : {}, data, {id}); if (i>=0) L[i] = v; else L.push(v); return v; }
+// Purchasing's sheets redraw the list once closed, so changes made in them show.
+function poSheet(title, body, opts){ openSheet(title, body, opts); onSheetClose = ()=>setTimeout(renderPurchasesIfOpen, 0); }
+function renderPurchasesIfOpen(){ if (state.tab==='purchases' && host && !document.querySelector('#modalRoot .sheet')) renderList(); }
+
+function renderPurchasing(){
+  const all = (state.purchases||[]).slice().sort((a,b)=>poDay(b).localeCompare(poDay(a)) || String(b.no||'').localeCompare(String(a.no||'')));
+  const r = state.prange || (state.prange = {key:'all'});
+  const bnd = rangeBounds(r), inRange = all.filter(p=>inBounds(poDay(p)+'T12:00', bnd));
+  const unpaid = all.filter(p=>!p.paid), waiting = all.filter(p=>!p.received);
+  host.append(h('div',{class:'billtop'},
+    h('div',{}, h('b',{}, 'Purchasing'), h('span',{}, 'What you buy from your suppliers. Receive a purchase to add it to your inventory.')),
+    h('button',{class:'btn primary',type:'button',style:'white-space:nowrap',onclick:()=>openPurchaseForm()}, '+ New purchase')));
+  if (!all.length){
+    host.append(h('div',{class:'row wide billempty'}, h('b',{}, 'No purchases yet'),
+      h('p',{}, 'Record what you buy: pallets, shoes, squishys, anything. Add the supplier, the items, what each cost and shipping. You get a purchase order PDF for your records, can mark it paid, and receiving it adds the items to your inventory.'),
+      h('button',{class:'btn primary',type:'button',onclick:()=>openPurchaseForm()}, '+ New purchase')));
+    return;
+  }
+  host.append(rangeChips(r, renderList));
+  host.append(h('div',{class:'sum'}, stat(money(inRange.reduce((a,p)=>a+poTotal(p),0)), 'bought · '+rangeLabel(r)), stat(money(unpaid.reduce((a,p)=>a+poTotal(p),0)), 'unpaid ('+unpaid.length+')'), stat(String(waiting.length), 'not received yet')));
+  const v = state.pview || 'list';
+  host.append(h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l))));
+  if (v==='vendors'){
+    const g = {};
+    for (const p of inRange){ const name = String(p.vendor||'').trim() || 'No supplier'; const k = name.toLowerCase(); const x = g[k] || (g[k] = {name, n:0, units:0, spent:0, owed:0, last:''}); x.n++; x.units += poUnits(p); x.spent += poTotal(p); if (!p.paid) x.owed += poTotal(p); if (poDay(p) > x.last) x.last = poDay(p); }
+    const rows = Object.values(g).sort((a,b)=>b.spent-a.spent);
+    if (!rows.length){ host.append(h('p',{class:'empty'}, 'No purchases in these dates.')); return; }
+    host.append(h('div',{class:'row wide'}, rows.map(x=>h('button',{class:'att billrow',type:'button',onclick:()=>{ state.pview = 'list'; state.pq = x.name==='No supplier' ? '' : x.name; renderList(); }},
+      h('span',{class:'attl'}, h('span',{}, x.name), h('small',{}, [x.n+' purchase'+(x.n===1?'':'s'), fmtN(x.units)+' units', 'last '+fmtDate(x.last+'T12:00'), x.owed>0.004 ? money(x.owed)+' unpaid' : ''].filter(Boolean).join(' · '))),
+      h('span',{class:'attv'}, money(x.spent)), h('span',{class:'attc','aria-hidden':'true'},'›')))));
+    return;
+  }
+  const f = state.pfilter || 'all';
+  host.append(h('div',{class:'chips'}, [['all','All'],['unpaid','Unpaid'],['waiting','Not received']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.pfilter = k; renderList(); }}, l))));
+  const q = (state.pq||'').trim().toLowerCase();
+  host.append(h('div',{class:'searchrow',style:'margin:0 0 10px'}, h('input',{class:'search',type:'search',placeholder:'Search supplier, PO #, item or notes',value:state.pq||'','aria-label':'Search purchases',oninput:e=>{ state.pq = e.target.value; clearTimeout(state.pqT); state.pqT = setTimeout(()=>{ renderList(); const s = host.querySelector('input[type=search]'); if (s){ s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); }})));
+  const list = (f==='all' ? inRange : all).filter(p=>(f==='all' || (f==='unpaid' && !p.paid) || (f==='waiting' && !p.received))
+    && (!q || [p.vendor,p.no,p.ref,p.note].concat((p.lines||[]).map(l=>l.name+' '+(l.sku||''))).some(x=>String(x||'').toLowerCase().includes(q))));
+  if (!list.length){ host.append(h('p',{class:'empty'}, f==='all' ? 'No purchases match these dates.' : 'Nothing here. Nice.')); return; }
+  host.append(h('div',{class:'row wide'}, list.map(p=>h('button',{class:'att billrow',type:'button',onclick:()=>openPurchase(p.id)},
+    h('span',{class:'attl'}, h('span',{}, p.vendor || 'No supplier'),
+      h('small',{}, [p.no, fmtDate(poDay(p)+'T12:00'), fmtN(poUnits(p))+' unit'+(poUnits(p)===1?'':'s')+' · '+(p.lines||[]).length+' line'+((p.lines||[]).length===1?'':'s'), p.ref ? 'their #'+p.ref : ''].filter(Boolean).join(' · ')),
+      h('span',{class:'billbadges'}, buyPaidBadge(p), poRecvBadge(p))),
+    h('span',{class:'attv'}, money(poTotal(p))), h('span',{class:'attc','aria-hidden':'true'},'›')))));
+}
+
+// New or edit. prefill: starting values for a new one (Buy again).
+function openPurchaseForm(id, prefill){
+  const p0 = id ? (state.purchases||[]).find(x=>x.id===id) : null;
+  if (id && !p0) return;
+  const blank = ()=>({itemId:'', name:'', sku:'', size:'', sizeType:'', cat:'other', qty:1, cost:0});
+  const P = JSON.parse(JSON.stringify(p0 || Object.assign({vendor:'', contact:'', ref:'', date:localDay(nowIso()), lines:[], shipping:0, fees:0, note:'', paid:false, paidOn:'', paidHow:''}, prefill||{})));
+  if (!P.lines.length) P.lines.push(blank());
+  const items = state.items.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const byLabel = new Map(items.map(it=>[poItemLabel(it), it]));
+  const dlItems = h('datalist',{id:'poItemList'}, items.map(it=>h('option',{value:poItemLabel(it)})));
+  const dlVend = h('datalist',{id:'poVendList'}, poVendors().map(x=>h('option',{value:x.name})));
+  const vendor = h('input',{type:'text',value:P.vendor,list:'poVendList',placeholder:'Who you bought from',autocomplete:'off'});
+  const contact = h('textarea',{rows:'2',placeholder:'Phone, email, address (optional)'}); contact.value = P.contact||'';
+  vendor.addEventListener('change', ()=>{ if (contact.value.trim()) return; const x = poVendors().find(x=>x.name.toLowerCase()===vendor.value.trim().toLowerCase()); if (x && x.contact) contact.value = x.contact; });
+  const ref = h('input',{type:'text',value:P.ref||'',placeholder:'Optional',autocomplete:'off'});
+  const date = h('input',{type:'date',value:P.date||localDay(nowIso())});
+  const ship = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:num(P.shipping) ? String(P.shipping) : '',placeholder:'0'});
+  const fees = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:num(P.fees) ? String(P.fees) : '',placeholder:'0'});
+  const note = h('textarea',{rows:'2',placeholder:'Optional'}); note.value = P.note||'';
+  const paid = h('input',{type:'checkbox'}); paid.checked = !!P.paid;
+  const how = h('select',{}, PAY_METHODS.map(m=>h('option',{value:m},m))); how.value = P.paidHow && PAY_METHODS.includes(P.paidHow) ? P.paidHow : PAY_METHODS[0];
+  const paidOn = h('input',{type:'date',value:P.paidOn||localDay(nowIso())});
+  const payBox = h('div',{class:'grid2'}, field('Paid with', how), field('Paid on', paidOn)); payBox.hidden = !paid.checked;
+  paid.addEventListener('change', ()=>{ payBox.hidden = !paid.checked; });
+  const list = h('div',{}), totals = h('p',{style:'margin:0 0 8px;font-weight:600'}), err = h('p',{class:'err'});
+  const sum = ()=>{ const lines = P.lines.filter(l=>l.name.trim() && int(l.qty)>0); const sub = round2(lines.reduce((a,l)=>a+poLineTotal(l),0)); totals.textContent = lines.length+' line'+(lines.length===1?'':'s')+' · '+fmtN(lines.reduce((a,l)=>a+int(l.qty),0))+' units · total '+money(round2(sub+num(ship.value)+num(fees.value))); };
+  ship.addEventListener('input', sum); fees.addEventListener('input', sum);
+  const draw = ()=>{
+    list.replaceChildren(...P.lines.map((l, n)=>{
+      const it = l.itemId ? state.items.find(i=>i.id===l.itemId) : null;
+      const pick = h('input',{type:'text',list:'poItemList',value:it ? poItemLabel(it) : l.name,placeholder:'Pick an item or type a new one',autocomplete:'off'});
+      const qty = h('input',{type:'number',min:'1',step:'1',inputmode:'numeric',value:String(l.qty||'')});
+      const cost = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:num(l.cost) ? String(l.cost) : ''});
+      const lt = h('span',{class:'hint',style:'margin:0'});
+      const showLt = ()=>{ lt.textContent = 'Line total '+money(poLineTotal(l)); };
+      const sized = it ? isSized(it) : (l.cat==='sneakers' || l.cat==='clothing');
+      const size = h('input',{type:'text',value:l.size||'',placeholder:'e.g. 10.5 or M (optional)',autocomplete:'off',autocapitalize:'characters'});
+      const cat = h('select',{}, CATS.map(([k,lab])=>h('option',{value:k},lab))); cat.value = l.cat||'other';
+      const info = h('span',{class:'hint',style:'margin:-6px 0 10px;display:block'}, it ? fmtN(it.qty||0)+' on hand'+(showCost() ? ' · cost now '+money(it.cost||0)+' each' : '') : (l.name.trim() ? 'New item. Receiving this purchase adds it to your inventory.' : ''));
+      pick.addEventListener('change', ()=>{
+        const hit = byLabel.get(pick.value.trim());
+        if (hit){ l.itemId = hit.id; l.name = hit.name; l.sku = hit.sku; l.sizeType = isSized(hit) ? (hit.sizeType || (isApparel(hit) ? 'apparel' : 'mens')) : ''; l.cat = catKey(hit.category); if (!num(l.cost) && num(hit.cost) && showCost()) l.cost = round4(hit.cost); if (!isSized(hit)) l.size = ''; }
+        else { l.itemId = ''; l.sku = ''; l.name = pick.value.trim(); l.sizeType = ''; }
+        draw();
+      });
+      qty.addEventListener('input', ()=>{ l.qty = Math.max(0, int(qty.value)); showLt(); sum(); });
+      cost.addEventListener('input', ()=>{ l.cost = round4(num(cost.value)); showLt(); sum(); });
+      size.addEventListener('input', ()=>{ l.size = size.value.trim().toUpperCase().slice(0,8); });
+      cat.addEventListener('change', ()=>{ l.cat = cat.value; if (cat.value==='sneakers') l.sizeType = 'mens'; else if (cat.value==='clothing') l.sizeType = 'apparel'; else { l.sizeType = ''; l.size = ''; } draw(); });
+      const rm = h('button',{class:'linkdanger',type:'button',style:'padding:0',onclick:()=>{ P.lines.splice(n,1); if (!P.lines.length) P.lines.push(blank()); draw(); }}, 'Remove');
+      showLt();
+      return h('div',{class:'cline poline'},
+        field('Item', pick), info,
+        !it && l.name.trim() ? field('Category', cat) : null,
+        sized ? field('Size', size) : null,
+        h('div',{class:'grid2'}, field('Quantity', qty), field('Cost each ($)', cost)),
+        h('div',{style:'display:flex;justify-content:space-between;align-items:center'}, lt, rm));
+    }));
+    sum();
+  };
+  draw();
+  const addLine = h('button',{class:'btn',type:'button',style:'width:100%;margin:0 0 14px',onclick:()=>{ P.lines.push(blank()); draw(); const ins = list.querySelectorAll('input[list=poItemList]'); if (ins.length) ins[ins.length-1].focus(); }}, '+ Add another item');
+  const save = h('button',{class:'btn primary',type:'button'}, p0 ? 'Save changes' : 'Save purchase');
+  save.addEventListener('click', async ()=>{
+    err.textContent = '';
+    const lines = P.lines.filter(l=>l.name.trim() && int(l.qty)>0).map(l=>({itemId:l.itemId||'', name:l.name.trim(), sku:l.sku||'', size:l.size||'', sizeType:l.size ? (l.sizeType||'') : '', cat:l.cat||'other', qty:int(l.qty), cost:round4(num(l.cost)), in:!!l.in}));
+    if (!lines.length){ err.textContent = 'Add at least one item with a quantity.'; return; }
+    const isPaid = paid.checked;
+    const data = {vendor:vendor.value.trim(), contact:contact.value.trim(), ref:ref.value.trim(), date:date.value || localDay(nowIso()), lines, shipping:round2(num(ship.value)), fees:round2(num(fees.value)), note:note.value.trim(),
+      paid:isPaid, paidOn:isPaid ? (paidOn.value || localDay(nowIso())) : '', paidHow:isPaid ? how.value : '', updatedAt:nowIso()};
+    save.disabled = true;
+    let pid = id;
+    if (!p0){
+      Object.assign(data, {no:nextPoNo(), received:false, receivedAt:'', at:nowIso()});
+      const dref = state.db.collection('purchases').doc(); pid = dref.id;
+      if (!await write(()=>dref.set(data))){ save.disabled = false; return; }
+    } else if (!await write(()=>state.db.doc('purchases/'+id).update(data))){ save.disabled = false; return; }
+    poUpsert(pid, data);
+    toast(p0 ? 'Purchase saved' : 'Purchase '+data.no+' saved');
+    openPurchase(pid);
+  });
+  poSheet(p0 ? 'Edit '+(p0.no||'purchase') : 'New purchase', h('div',{class:'poform'}, dlItems, dlVend,
+    field('Supplier', vendor), field('Supplier contact', contact),
+    h('div',{class:'grid2'}, field('Date bought', date), field('Their invoice #', ref)),
+    h('p',{class:'lbl',style:'margin:6px 0 8px'}, 'What you bought'),
+    p0 && p0.received ? h('p',{class:'hint',style:'margin:0 0 10px;color:var(--q)'}, 'This purchase is already in your inventory. Changing it here does not change your stock.') : null,
+    list, addLine,
+    h('div',{class:'grid2'}, field('Shipping ($)', ship), field('Other fees ($)', fees)),
+    h('label',{class:'chk'}, paid, h('span',{}, ' I paid for this')), payBox,
+    field('Notes', note),
+    h('div',{class:'stickyfoot'}, totals, err, h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>p0 ? openPurchase(id) : closeSheet()}, 'Cancel'), save))), {noFocus:true});
+}
+
+function poDoc(p){
+  const tot = poTotal(p);
+  return {no:p.no||'Purchase', name:p.vendor||'Supplier', handle:p.ref ? 'Their invoice # '+p.ref : '', phone:'', email:'', address:String(p.contact||'').trim().replace(/\s*\n\s*/g, ', '), date:poDay(p)+'T12:00',
+    lines:(p.lines||[]).map(l=>({name:l.name, size:l.size, sizeType:l.sizeType, sku:l.sku, qty:int(l.qty), unitPrice:num(l.cost), total:poLineTotal(l)})),
+    subtotal:poSubtotal(p), shipping:num(p.shipping), fees:num(p.fees), total:tot, paid:!!p.paid, status:p.paid ? 'paid' : 'unpaid', balance:p.paid ? 0 : tot,
+    payments:p.paid ? [{method:p.paidHow||'Paid', amount:tot, at:(p.paidOn||poDay(p))+'T12:00'}] : [], note:p.note||'',
+    labels:{title:'Purchase order', to:'Supplier', each:'Cost each', thanks:'Purchase record', due:'Amount owed'}};
+}
+
+function openPurchase(id){
+  const p = (state.purchases||[]).find(x=>x.id===id); if (!p){ closeSheet(); return; }
+  const slug = n => String(n).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  const fname = ext => slug(p.no||'purchase')+(p.vendor ? '-'+slug(p.vendor) : '')+'.'+ext;
+  const pdfBtn = h('button',{class:'btn'+(p.received ? ' primary' : ''),type:'button'}, 'Save PDF');
+  pdfBtn.addEventListener('click', async ()=>{
+    if (!state.dl){ toast('Saving files is not available in this view.'); return; }
+    pdfBtn.disabled = true;
+    try { await state.dl.save({filename:fname('pdf'), data:makeInvoicePdf(poDoc(p))}); }
+    catch(e){ if (!(e && e.code==='declined')) toast('Could not make the PDF here. Use Save printable web page instead.'); }
+    pdfBtn.disabled = false;
+  });
+  const htmlBtn = h('button',{class:'btn',type:'button',onclick:async()=>{ if (!state.dl){ toast('Saving files is not available in this view.'); return; } try { await state.dl.save({filename:fname('html'), data:invoiceHtml(poDoc(p))}); } catch(e){ if (!(e && e.code==='declined')) toast('Could not save the page.'); } }}, 'Printable page');
+  const recvBtn = p.received ? null : h('button',{class:'btn primary',type:'button',onclick:()=>openReceivePurchase(id)}, 'Receive into inventory');
+  const paidBtn = h('button',{class:'btn',type:'button',onclick:async()=>{
+    if (!p.paid){ openPurchasePaid(id); return; }
+    const upd = {paid:false, paidOn:'', paidHow:'', updatedAt:nowIso()};
+    if (await write(()=>state.db.doc('purchases/'+id).update(upd))){ poUpsert(id, upd); toast('Marked as unpaid'); openPurchase(id); }
+  }}, p.paid ? 'Mark as unpaid' : 'Mark as paid');
+  const again = h('button',{class:'btn',type:'button',onclick:()=>openPurchaseForm(null, {vendor:p.vendor||'', contact:p.contact||'', lines:(p.lines||[]).map(l=>Object.assign({}, l, {in:false})), shipping:0, fees:0})}, 'Buy again');
+  const del = h('button',{class:'linkdanger',type:'button',onclick:()=>confirmSheet('Delete '+(p.no||'this purchase')+'?', p.received ? 'The purchase record is deleted. The stock it added stays in your inventory.' : 'The purchase record is deleted. Your inventory does not change.', 'Delete', async()=>{
+    const ok = await write(()=>state.db.doc('purchases/'+id).delete());
+    if (ok){ state.purchases = (state.purchases||[]).filter(x=>x.id!==id); toast('Purchase deleted'); setTimeout(renderPurchasesIfOpen, 0); }
+    return ok;
+  })}, 'Delete purchase');
+  const lines = (p.lines||[]).map(l=>h('div',{class:'att',style:'cursor:default'},
+    h('span',{class:'attl'}, h('span',{}, lineName(l)), h('small',{}, [l.sku, fmtN(int(l.qty))+' × '+money(num(l.cost)), !l.itemId && !p.received ? 'new item' : ''].filter(Boolean).join(' · '))),
+    h('span',{class:'attv'}, money(poLineTotal(l)))));
+  const tl = (a,b,strong)=>h('div',{style:'display:flex;justify-content:space-between;padding:3px 0'+(strong ? ';font-weight:700;font-size:17px' : '')}, h('span',{}, a), h('span',{}, b));
+  poSheet(p.no || 'Purchase', h('div',{},
+    h('p',{style:'margin:0 0 2px;font-size:18px;font-weight:700'}, p.vendor || 'No supplier'),
+    h('p',{class:'hint',style:'margin:0 0 8px'}, [fmtDate(poDay(p)+'T12:00'), p.ref ? 'their invoice #'+p.ref : ''].filter(Boolean).join(' · ')),
+    p.contact ? h('p',{class:'hint',style:'margin:0 0 8px;white-space:pre-line'}, p.contact) : null,
+    h('div',{class:'billbadges',style:'margin:0 0 10px'}, buyPaidBadge(p), poRecvBadge(p),
+      p.paid ? h('span',{class:'hint',style:'margin:0'}, [p.paidHow, p.paidOn ? fmtDate(p.paidOn+'T12:00') : ''].filter(Boolean).join(' · ')) : null,
+      p.received && p.receivedAt ? h('span',{class:'hint',style:'margin:0'}, 'in stock since '+fmtDate(p.receivedAt)) : null),
+    h('div',{class:'panel one',style:'padding:0 12px;margin:0 0 10px'}, lines),
+    h('div',{style:'margin:0 0 10px'}, tl('Items', money(poSubtotal(p))), num(p.shipping) ? tl('Shipping', money(num(p.shipping))) : null, num(p.fees) ? tl('Other fees', money(num(p.fees))) : null, tl('Total', money(poTotal(p)), true)),
+    p.note ? h('p',{style:'margin:0 0 10px;white-space:pre-line'}, h('b',{}, 'Notes '), p.note) : null,
+    h('div',{style:'display:grid;gap:8px;margin-top:14px'}, recvBtn, pdfBtn,
+      h('div',{class:'grid2',style:'gap:8px'}, htmlBtn, paidBtn, h('button',{class:'btn',type:'button',onclick:()=>openPurchaseForm(id)}, 'Edit'), again), del)), {noFocus:true});
+}
+
+function openPurchasePaid(id){
+  const p = (state.purchases||[]).find(x=>x.id===id); if (!p) return;
+  const how = h('select',{}, PAY_METHODS.map(m=>h('option',{value:m},m)));
+  const last = (state.purchases||[]).filter(x=>x.paid && x.paidHow && x.vendor===p.vendor).sort((a,b)=>String(b.paidOn).localeCompare(String(a.paidOn)))[0];
+  if (last && PAY_METHODS.includes(last.paidHow)) how.value = last.paidHow;
+  const on = h('input',{type:'date',value:localDay(nowIso())});
+  const go = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+    go.disabled = true; const upd = {paid:true, paidHow:how.value, paidOn:on.value || localDay(nowIso()), updatedAt:nowIso()};
+    if (await write(()=>state.db.doc('purchases/'+id).update(upd))){ poUpsert(id, upd); toast('Marked as paid'); openPurchase(id); } else go.disabled = false;
+  }}, 'Mark as paid');
+  poSheet('Paid '+money(poTotal(p)), h('div',{}, field('Paid with', how), field('Paid on', on), h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>openPurchase(id)}, 'Back'), go)), {noFocus:true});
+}
+
+function openReceivePurchase(id){
+  const p = (state.purchases||[]).find(x=>x.id===id); if (!p) return;
+  const todo = (p.lines||[]).filter(l=>!l.in && int(l.qty)>0);
+  const extra = round2(num(p.shipping)+num(p.fees)), sub = poSubtotal(p), units = todo.reduce((a,l)=>a+int(l.qty),0);
+  const spread = h('input',{type:'checkbox'});
+  const landed = l => round4(num(l.cost) + (spread.checked && extra>0 ? (sub>0 ? extra*poLineTotal(l)/sub : extra*int(l.qty)/Math.max(1,poUnits(p)))/Math.max(1,int(l.qty)) : 0));
+  const rows = h('div',{});
+  const drawRows = ()=>rows.replaceChildren(...todo.map(l=>{
+    const it = l.itemId ? state.items.find(i=>i.id===l.itemId) : null;
+    return h('p',{style:'margin:0 0 8px'}, h('b',{}, '+'+fmtN(int(l.qty))+' '), lineName(l), h('span',{class:'hint',style:'display:block;margin:0'},
+      (it ? 'Adds to '+it.sku+' ('+fmtN(it.qty||0)+' on hand now)' : 'Creates a new item, marked Needs photo & price')+(showCost() ? ' · cost '+money(landed(l))+' each' : '')));
+  }));
+  spread.addEventListener('change', drawRows); drawRows();
+  const err = h('p',{class:'err'});
+  const go = h('button',{class:'btn primary',type:'button'}, 'Add to inventory');
+  go.addEventListener('click', async ()=>{
+    go.disabled = true; err.textContent = '';
+    const used = new Set(state.items.map(i=>i.sku));
+    let n = int((/-(\d+)$/.exec(nextSku('SS'))||[])[1]) || 1;
+    const freshSku = ()=>{ let s; do { s = 'SS-'+String(n++).padStart(4,'0'); } while (used.has(s)); used.add(s); return s; };
+    const running = {}, lines = JSON.parse(JSON.stringify(p.lines||[]));
+    let done = 0, failed = false;
+    for (const l of lines){
+      if (l.in || !(int(l.qty)>0)) continue;
+      go.textContent = 'Adding '+(done+1)+' of '+todo.length+'…';
+      const q = int(l.qty), c = landed(l);
+      const base = l.itemId ? (running[l.itemId] || state.items.find(i=>i.id===l.itemId)) : null;
+      let ok;
+      if (base){
+        const upd = {qty:(base.qty||0)+q, updatedAt:nowIso()};
+        if (c>0) upd.cost = avgCost(base, q, c);
+        if (isSized(base) && l.size){ const m = sizeMapOf(base); m[l.size] = (m[l.size]||0)+q; delete m.Unsized; upd.sizes = m; }
+        ok = await write(()=>state.db.doc('items/'+base.id).update(upd));
+        if (ok) running[base.id] = Object.assign({}, base, upd);
+      } else {
+        const t = nowIso(), ref = state.db.collection('items').doc(), sku = freshSku(), sz = (l.cat==='sneakers' || l.cat==='clothing');
+        ok = await write(()=>ref.set({sku, name:l.name, category:catLabel(l.cat||'other'), qty:q, cost:c, price:0, priceMedium:null, priceLarge:null, tiers:[], caseQty:null, location:'',
+          notes:[p.vendor ? 'From '+p.vendor : '', p.no ? p.no : ''].filter(Boolean).join(' · '), queued:false, photoId:'', sizes:sz && l.size ? {[l.size]:q} : (sz ? {} : null), sizeType:sz ? (l.cat==='clothing' ? 'apparel' : (l.sizeType||'mens')) : null,
+          styleCode:'', source:'invoice', createdAt:t, updatedAt:t}));
+        if (ok){ l.itemId = ref.id; l.sku = sku; running[ref.id] = {id:ref.id, qty:q, cost:c, category:catLabel(l.cat||'other'), sizes:sz && l.size ? {[l.size]:q} : null}; }
+      }
+      if (!ok){ failed = true; break; }
+      l.in = true; done++;
+    }
+    const allIn = lines.every(l=>l.in || !(int(l.qty)>0));
+    const upd = {lines, received:allIn, receivedAt:allIn ? nowIso() : '', updatedAt:nowIso()};
+    if (done) await write(()=>state.db.doc('purchases/'+id).update(upd)) && poUpsert(id, upd);
+    if (failed){ err.textContent = 'Stopped after '+done+' of '+todo.length+' lines. Those are in your inventory; try again to add the rest.'; go.textContent = 'Add the rest'; go.disabled = false; return; }
+    toast('Added '+fmtN(units)+' unit'+(units===1?'':'s')+' to inventory'); openPurchase(id);
+  });
+  poSheet('Receive '+(p.no||'purchase'), h('div',{},
+    h('p',{class:'hint',style:'margin:0 0 12px'}, 'These go into your inventory now. Items you already have get the new stock and an updated average cost.'),
+    rows,
+    extra>0 && showCost() ? h('label',{class:'chk'}, spread, h('span',{}, ' Spread the '+money(extra)+' shipping and fees over the item costs')) : null,
+    err, h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>openPurchase(id)}, 'Back'), go)), {noFocus:true});
 }
 
 /* ---------- sell ---------- */
@@ -4853,12 +5159,13 @@ function renderList(){
   else if (state.tab==='home') renderHome();
   else if (state.tab==='orders') renderOrders();
   else if (state.tab==='reports') renderReports();
+  else if (state.tab==='purchases') renderPurchasing();
   else renderSales();
 }
 
 function renderTab(){
-  if (!state.isAdmin && state.tab==='reports') state.tab = 'inventory';
-  document.querySelectorAll('.tabs button').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (b.dataset.tab==='reports') b.hidden = !state.isAdmin; });
+  if (!state.isAdmin && (state.tab==='reports' || state.tab==='purchases')) state.tab = 'inventory';
+  document.querySelectorAll('.tabs button').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (b.dataset.tab==='reports' || b.dataset.tab==='purchases') b.hidden = !state.isAdmin; });
   const view = $('#view'); view.replaceChildren();
   if (state.tab==='inventory'){
     view.append(h('div',{class:'searchrow'}, h('input',{class:'search',type:'search',placeholder:'Search or scan a SKU',value:state.q,autocomplete:'off',autocapitalize:'off',autocorrect:'off','aria-label':'Search inventory',oninput:e=>{ state.q = e.target.value; renderList(); }}), h('button',{class:'btn primary',type:'button',onclick:openScanner,'aria-label':'Scan a barcode'},'Scan')));

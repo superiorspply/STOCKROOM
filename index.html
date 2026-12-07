@@ -2182,8 +2182,19 @@ function openPortalAccount(userId){
     if (status==='approved'){
       cid = sel.value;
       if (cid==='__new'){
-        const ok = await write(async()=>{ const ref = state.db.collection('customers').doc(); await ref.set({name:a.shop || a.name, type:'wholesale', handle:'', phone:a.phone||'', email:a.email||'', addresses:[], address:'', notes:'Wholesale portal: '+a.name, createdAt:nowIso()}); cid = ref.id; });
+        const ok = await write(async()=>{ const ref = state.db.collection('customers').doc(); await ref.set({name:a.shop || a.name, type:'wholesale', handle:'', phone:a.phone||'', email:a.email||'', addresses:a.address ? [{label:'Shipping', text:a.address}] : [], address:'', notes:'Wholesale portal: '+a.name+(a.shop ? ' ('+a.shop+')' : ''), createdAt:nowIso()}); cid = ref.id; });
         if (!ok || cid==='__new'){ err.textContent = 'Could not add the customer.'; return; }
+      } else {
+        // Linking to a customer already in Stockroom: fill in what their profile is missing.
+        const c = state.customers.find(x=>x.id===cid);
+        if (c){
+          const addrs = addrList(c), norm = t=>String(t||'').replace(/\s+/g,' ').trim().toLowerCase();
+          const patch = {};
+          if (!c.phone && a.phone) patch.phone = a.phone;
+          if (!c.email && a.email) patch.email = a.email;
+          if (a.address && !addrs.some(x=>norm(x.text)===norm(a.address))){ patch.addresses = addrs.concat([{label:'Shipping', text:a.address}]); patch.address = ''; }
+          if (Object.keys(patch).length) await write(()=>state.db.collection('customers').doc(cid).update(Object.assign(patch, {updatedAt:nowIso()})));
+        }
       }
     }
     try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); }
@@ -2192,8 +2203,8 @@ function openPortalAccount(userId){
   const line = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere'}, v)) : null;
   openSheet(portalWho(a), h('div',{style:'display:grid;gap:14px'},
     h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, paBadge(a), h('span',{class:'hint'}, 'Signed up '+fmtDate(a.created_at))),
-    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null)),
-    a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new wholesale customer.') : null,
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Ship to', (a.address||'').replace(/\n/g, ', '))),
+    a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new wholesale customer. Their phone, email and shipping address are saved to the customer.') : null,
     err,
     h('div',{class:'foot',style:'flex-wrap:wrap'},
       a.status==='approved'
@@ -2223,10 +2234,10 @@ function openPortalOrder(id){
     const cid = a && a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
     let uid = C.uid||0;
     Object.assign(C, {cid:cid || (a ? '__new' : ''), newName:cid ? '' : (a ? (a.shop || a.name) : ''), newHandle:'', newType:'wholesale', ship:'', note:'', date:'', carry:null, portalOrder:o.id,
-      lines:checks.filter(c=>c.it && c.have>0).map(c=>({uid:++uid, id:c.it.id, size:isSized(c.it) ? (c.l.size || 'Unsized') : '', qty:String(Math.min(c.q, c.have)), level:'auto', touched:false, priceVal:''}))});
+      lines:checks.filter(c=>c.it && c.have>0).map(c=>({uid:++uid, id:c.it.id, size:isSized(c.it) ? (c.l.size || 'Unsized') : '', qty:String(Math.min(c.q, c.have)), level:'auto', touched:false, priceVal:'', needPrice:!!c.l.on_request && !(num(c.it.price) > 0)}))});
     C.uid = uid;
     closeSheet(); startInvoice(); drawCart();
-    toast(short.length ? 'Order loaded. Some lines were cut to what is in stock.' : 'Order loaded into the cart. Check it, then tap Create invoice.');
+    toast(short.length ? 'Order loaded. Some lines were cut to what is in stock.' : C.lines.some(l=>l.needPrice) ? 'Order loaded. Set a price for the items marked "price on request", then tap Create invoice.' : 'Order loaded into the cart. Check it, then tap Create invoice.');
   };
   const setStatus = async (status, invoiceNo)=>{
     err.textContent = '';
@@ -2239,9 +2250,9 @@ function openPortalOrder(id){
     a ? h('div',{class:'hint'}, [a.email, a.phone].filter(Boolean).join(' · ')) : null,
     h('div',{class:'row wide',style:'display:grid;gap:0'}, checks.map(c=>h('div',{class:'hrow2'},
       h('span',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, fmtN(c.q)+' × '+(c.l.name || 'Item')+(c.l.size && c.l.size!=='Unsized' ? ' · size '+c.l.size : '')),
-        h('span',{class:'hint'}, (c.l.sku ? c.l.sku+' · ' : '')+money(c.l.price)+' each when ordered'+(c.it && round2(c.now)!==round2(c.l.price) ? ' · now '+money(c.now) : ''))),
-      o.status==='new' && c.short ? h('span',{class:'badge b-bad'}, c.it ? 'Only '+fmtN(c.have)+' left' : 'Item deleted') : h('b',{}, money(round2(c.q*c.l.price)))))),
-    h('div',{style:'display:flex;justify-content:space-between;font-weight:700'}, h('span',{}, 'Estimated total'), h('span',{}, money(o.est_total))),
+        h('span',{class:'hint'}, (c.l.sku ? c.l.sku+' · ' : '')+(c.l.on_request ? 'Price on request'+(c.it && c.now > 0 ? ' · now '+money(c.now) : ' · you set it on the invoice') : money(c.l.price)+' each when ordered'+(c.it && round2(c.now)!==round2(c.l.price) ? ' · now '+money(c.now) : '')))),
+      o.status==='new' && c.short ? h('span',{class:'badge b-bad'}, c.it ? 'Only '+fmtN(c.have)+' left' : 'Item deleted') : h('b',{}, c.l.on_request ? 'Price on request' : money(round2(c.q*c.l.price)))))),
+    h('div',{style:'display:flex;justify-content:space-between;font-weight:700'}, h('span',{}, 'Estimated total'+((o.lines||[]).some(l=>l.on_request) ? ' (priced items only)' : '')), h('span',{}, money(o.est_total))),
     o.note ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Their note'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.note)) : null,
     o.reply ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Your reply'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.reply)) : null,
     o.status==='invoiced' && o.invoice_no ? h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); openInvoice(o.invoice_no); }}, 'Open invoice '+o.invoice_no) : null,
@@ -3816,7 +3827,7 @@ function cartPanel(withTitle){
     }
     const it = cartItem(ln); if (!it) return null; const sn = isSized(it);
     const qty = h('input',{type:'number',min:'1',step:'1',inputmode:'numeric',value:String(ln.qty)});
-    const price = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:String(cartPrice(ln))});
+    const price = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:ln.needPrice && !ln.touched ? '' : String(cartPrice(ln)),placeholder:ln.needPrice ? 'Set price' : null});
     const tp = tierPrices(it);
     const curLvl = ()=>ln.touched ? 'custom' : ln.level;
     const chipBtns = [['auto','Auto'],['small','Small '+money(tp.small)],['medium','Medium '+money(tp.medium)],['large','Large '+money(tp.large)]].map(([k,l])=>h('button',{class:'chip',type:'button','data-lv':k,'aria-pressed':String(curLvl()===k),onclick:()=>{ ln.level = k; ln.touched = false; chipBtns.forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.lv===k))); recalc(); }}, l));
@@ -3866,6 +3877,7 @@ function cartPanel(withTitle){
       if (!it){ err.textContent = 'An item in the cart no longer exists.'; return; }
       if (q < 1){ err.textContent = 'Enter a quantity of at least 1 for '+it.sku+'.'; return; }
       if (cartPrice(ln) < 0){ err.textContent = 'Check the price for '+it.sku+'.'; return; }
+      if (ln.needPrice && !ln.touched){ err.textContent = 'Enter a price for '+(it.name || it.sku)+' (the customer ordered it at "price on request").'; return; }
       need.set(it.id, (need.get(it.id)||0)+q);
       if (isSized(it)){ const k = it.id+'|'+ln.size; needSz.set(k, (needSz.get(k)||0)+q); }
     }

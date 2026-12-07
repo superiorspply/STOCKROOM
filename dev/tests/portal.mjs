@@ -39,6 +39,13 @@ try {
   await C.getByLabel('Your name').fill('Jamie Rivera'); await C.getByLabel('Shop or business').fill('Corner Shop');
   await C.getByLabel('Email').fill(`buyer-${run}@shop.test`); await C.getByLabel(/password/i).fill('correct-horse-9');
   await C.getByRole('button', {name:'Create account'}).click();
+  await C.getByText('Add your phone number.').waitFor({timeout:5000}); check(true, 'sign-up asks for a phone number');
+  await C.getByLabel('Phone').fill('(908) 555-0142');
+  await C.getByRole('button', {name:'Create account'}).click();
+  await C.getByText('Add your full shipping address.').waitFor({timeout:5000}); check(true, 'sign-up asks for a shipping address');
+  await C.getByPlaceholder('Street address, suite or unit').fill('12 Market St'); await C.getByPlaceholder('City').fill('Hackettstown');
+  await C.getByPlaceholder('State').fill('NJ'); await C.getByPlaceholder('ZIP').fill('07840');
+  await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('waiting for approval').waitFor({timeout:10000});
   check(true, 'a customer signs up and waits for approval');
   const peek = await C.evaluate(async () => {
@@ -52,21 +59,31 @@ try {
   // Owner approves them as a new wholesale customer.
   await P.getByRole('button', {name:'Refresh'}).click();
   await P.locator('.billrow', {hasText:'Corner Shop'}).click();
+  const sheet = await P.locator('.sheet').textContent();
+  check(sheet.includes('12 Market St, Hackettstown, NJ 07840') && sheet.includes('(908) 555-0142'), 'owner sees the phone and shipping address');
   await P.getByRole('button', {name:'Approve'}).click();
   await P.getByText('Approved. They can order now.').waitFor({timeout:10000});
   check(true, 'owner approves the customer');
+  const cust = await P.evaluate(async () => { const db = await window.claude.use('db'); const s = await db.collection('customers').get(); return s.docs.map(d => d.data()).find(c => c.name === 'Corner Shop'); });
+  check(cust && cust.phone === '(908) 555-0142' && /@shop\.test$/.test(cust.email) && cust.addresses[0].text === '12 Market St\nHackettstown, NJ 07840', 'approving adds the customer with phone, email and shipping address');
 
   await C.getByRole('button', {name:'Check again'}).click();
   await C.getByText('Widget').first().waitFor({timeout:10000});
   const shopText = await C.locator('#main').textContent();
-  check(!shopText.includes('Gadget') && !shopText.includes('No Price'), 'only items in stock with a price are shown');
+  check(!shopText.includes('Gadget'), 'sold-out items are not shown');
+  check(shopText.includes('No Price') && shopText.includes('Price on request'), 'items with no price show as price on request');
   check(!shopText.includes('secret note'), 'notes stay hidden');
   await C.getByLabel('Quantity of Widget').fill('25');
-  await C.getByRole('button', {name:'Add to cart'}).first().click();
+  await C.locator('article', {hasText:'Widget'}).getByRole('button', {name:'Add to cart'}).click();
   await C.locator('#cartbtn').click();
   const qty = C.locator('.sheet').getByLabel('Quantity');
   check(await qty.inputValue() === '20', 'the cart holds at most what is in stock (20)');
   await qty.fill('4'); await qty.dispatchEvent('change');
+  await C.locator('.sheet .x').click();
+  await C.getByLabel('Quantity of No Price').fill('2');
+  await C.locator('article', {hasText:'No Price'}).getByRole('button', {name:'Add to cart'}).click();
+  await C.locator('#cartbtn').click();
+  check((await C.locator('.sheet').textContent()).includes('items priced on request'), 'the cart total notes items priced on request');
   await C.getByRole('button', {name:'Send order'}).click();
   await C.getByText('Order sent').waitFor({timeout:10000});
   check(true, 'the customer sends an order');
@@ -74,11 +91,18 @@ try {
   // Owner turns it into an invoice.
   await P.getByRole('button', {name:'Refresh'}).click();
   await P.locator('.billrow', {hasText:'Corner Shop'}).filter({hasText:'unit'}).click();
+  check((await P.locator('.sheet').textContent()).includes('Price on request'), 'the owner sees which lines are price on request');
   await P.getByRole('button', {name:'Make invoice'}).click();
+  await P.getByRole('button', {name:'Create invoice'}).click();
+  await P.getByText(/Enter a price for No Price/).waitFor({timeout:5000});
+  check(true, 'the invoice needs a price for the on-request item');
+  await P.getByPlaceholder('Set price').fill('3.5');
   await P.getByRole('button', {name:'Create invoice'}).click();
   await P.waitForTimeout(1500);
   const stock = await P.evaluate(async () => { const db = await window.claude.use('db'); const s = await db.doc('items/w1').get(); return s.data().qty; });
   check(stock === 16, 'making the invoice takes 4 out of stock (now ' + stock + ')');
+  const np = await P.evaluate(async () => { const db = await window.claude.use('db'); const s = await db.collection('sales').get(); return s.docs.map(d => d.data()).find(x => x.itemId === 'n1'); });
+  check(np && np.qty === 2 && np.unitPrice === 3.5, 'the on-request item is invoiced at the price the owner set');
 
   await C.locator('#tabs .tab[data-tab="orders"]').click();
   await C.getByText(/INV-\d+/).first().waitFor({timeout:15000});

@@ -491,9 +491,9 @@ const css = `
 #gate .gbox{width:100%;max-width:420px}
 #gate .glogo{display:flex;align-items:center;gap:12px;margin:0 0 26px}
 #gate .glogo img{width:52px;height:52px;border-radius:15px;box-shadow:0 8px 24px rgba(229,25,43,.4)}
-#gate .glogo b{display:block;font-family:'Bricolage Grotesque','IBM Plex Sans',system-ui,sans-serif;font-size:26px;letter-spacing:-.02em;line-height:1.1}
+#gate .glogo b{display:block;font-family:var(--fh,'Inter',system-ui,sans-serif);font-weight:800;font-size:26px;letter-spacing:-.02em;line-height:1.1}
 #gate .glogo span{color:var(--muted,#9a9aa6);font-size:14px}
-#gate h2{font-family:'Bricolage Grotesque','IBM Plex Sans',system-ui,sans-serif;font-size:24px;margin:0 0 6px;letter-spacing:-.02em}
+#gate h2{font-family:var(--fh,'Inter',system-ui,sans-serif);font-weight:800;font-size:24px;margin:0 0 6px;letter-spacing:-.02em}
 #gate p{color:var(--muted,#9a9aa6);margin:0 0 18px;font-size:14.5px}
 #gate .gcard{background:var(--surface,#131316);border:1px solid var(--line,#27272e);border-radius:22px;padding:20px}
 #gate .gtabs{display:flex;gap:4px;background:var(--surface2,#1c1c21);border-radius:14px;padding:4px;margin-bottom:16px}

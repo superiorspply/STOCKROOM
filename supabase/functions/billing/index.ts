@@ -19,7 +19,7 @@ const CORS = {
 function reply(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 }
-class Fail extends Error { constructor(public status: number, msg: string) { super(msg); } }
+class Fail extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
 
 const env = (k: string, d = "") => Deno.env.get(k) || d;
 const SB = () => env("SUPABASE_URL").replace(/\/$/, "");

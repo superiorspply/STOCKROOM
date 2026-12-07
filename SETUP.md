@@ -242,7 +242,7 @@ New companies pay **$100 a month** through Stripe, starting with a **7-day free 
 
 Do these in order. Until steps 1–4 are done, new sign-ups will see the paywall but can't pay yet.
 
-1. **Run the database update.** In the Supabase **SQL Editor**, run [`supabase/migrations/20261205000000_billing.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261205000000_billing.sql).
+1. **Run the database update.** In the Supabase **SQL Editor**, run [`supabase/migrations/20261207300000_billing.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261207300000_billing.sql).
 2. **Add the billing function**
    1. Go to **Edge Functions → Deploy a new function → Via Editor**.
    2. Name it exactly `billing`.

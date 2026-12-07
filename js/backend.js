@@ -437,6 +437,42 @@ const runtime = {
       }
     };
   },
+  // Customer order portal (order.html): its settings, customer accounts and orders. Owners and admins only.
+  portal(){
+    const setupMsg = 'The order portal is not set up in the database yet. Run the portal migration in Supabase.';
+    const fail = error => { throw new Error(/relation|function|schema cache|does not exist/i.test(error.message) ? setupMsg : appError(error).message); };
+    return {
+      // {key, enabled, welcome, url} or null when the portal has not been set up.
+      async settings(){
+        const {data, error} = await sb.from('portal_settings').select('portal_key, enabled, welcome').eq('company_id', S.company.id).maybeSingle();
+        if (error) fail(error);
+        return data ? {key:data.portal_key, enabled:data.enabled, welcome:data.welcome || '', url:new URL('order.html?shop=' + encodeURIComponent(data.portal_key), siteUrl()).href} : null;
+      },
+      async setSettings(key, enabled, welcome){
+        const {data, error} = await sb.rpc('portal_set', {cid:S.company.id, key, on_off:enabled !== false, welcome_text:welcome || ''});
+        if (error) fail(error);
+        return data;
+      },
+      async accounts(){
+        const {data, error} = await sb.from('portal_accounts').select('*').eq('company_id', S.company.id).order('created_at', {ascending:false}).limit(1000);
+        if (error) fail(error);
+        return data || [];
+      },
+      async setAccount(userId, status, customerId){
+        const {error} = await sb.rpc('portal_account_set', {cid:S.company.id, member:userId, new_status:status, customer:customerId == null ? null : String(customerId)});
+        if (error) fail(error);
+      },
+      async orders(){
+        const {data, error} = await sb.from('portal_orders').select('*').eq('company_id', S.company.id).order('created_at', {ascending:false}).limit(500);
+        if (error) fail(error);
+        return data || [];
+      },
+      async setOrder(id, status, invoiceNo, reply){
+        const {error} = await sb.rpc('portal_order_set', {cid:S.company.id, order_id:id, new_status:status, invoice:invoiceNo || '', reply_text:reply || ''});
+        if (error) fail(error);
+      }
+    };
+  },
   assets(){
     return {
       async upload(blob, opts){

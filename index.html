@@ -1023,7 +1023,7 @@ function csvSizes(i){
 }
 const priceText = (i,k) => { const v = priceFor(i, sizeQty(k)); return v>0 ? money(v) : 'No price set'; };
 
-function priceListHtml(rows, k, cs){
+function priceListHtml(rows, k, cs, title){
   const all = k==='all'; const cols = all ? 5 : 3;
   const head = '<th>Item</th><th>SKU</th>' + (all ? SIZES.map(([sk,sl])=>'<th class="r">'+esc(sl)+'<br><small>'+esc(rangeShort(sk))+' units</small></th>').join('') : '<th class="r">Price each</th>');
   const cells = i => all ? SIZES.map(([sk])=>'<td class="p">'+esc(priceText(i,sk))+'</td>').join('') : '<td class="p">'+esc(priceText(i,k))+'</td>';
@@ -1035,7 +1035,7 @@ function priceListHtml(rows, k, cs){
     + 'table{border-collapse:collapse;width:100%;max-width:760px}th{text-align:left;font-size:12px;color:#555;border-bottom:2px solid #111;padding:6px 8px}th small{font-weight:400}th.r,td.p{text-align:right}.szt{font-size:11px;color:#555;margin-top:3px}td{padding:8px;border-bottom:1px solid #ddd;font-size:14px}.m{font-family:"Courier New",monospace;font-size:13px}.p{font-weight:700;white-space:nowrap}.g td{background:#f3f3f3;font-weight:700}'
     + 'button{font-size:15px;padding:8px 16px;border-radius:8px;border:0;background:#e5192b;color:#fff;font-weight:600;margin-bottom:16px;cursor:pointer}@media print{button{display:none}body{padding:0}}';
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Price list</title><style>'+css+'</style></head><body>'
-    + '<button onclick="window.print()">Print</button><img src="'+LOGO+'" alt="" style="width:56px;height:56px;border-radius:12px;display:block;margin-bottom:8px"><h1>'+esc(BRAND())+' x Stockroom</h1><h2>'+esc(catTitle(cs))+' price list</h2><p>'+esc(sizeNote(k))+'. Prices are each.</p>'
+    + '<button onclick="window.print()">Print</button><img src="'+LOGO+'" alt="" style="width:56px;height:56px;border-radius:12px;display:block;margin-bottom:8px"><h1>'+esc(BRAND())+' x Stockroom</h1><h2>'+esc(title||catTitle(cs))+' price list</h2><p>'+esc(sizeNote(k))+'. Prices are each.</p>'
     + '<table><thead><tr>'+head+'</tr></thead><tbody>'+trs+'</tbody></table></body></html>';
 }
 
@@ -1054,7 +1054,7 @@ function loadImg(id){
     im.src = photoSrc(id);
   });
 }
-async function makePdf(rows, k, cs, withPhotos){
+async function makePdf(rows, k, cs, withPhotos, title){
   const J = window.jspdf && window.jspdf.jsPDF; if (!J) throw new Error('nolib');
   const doc = new J({unit:'pt', format:'letter'}); const W = 612, H = 792, M = 40;
   const imgs = {};
@@ -1079,7 +1079,7 @@ async function makePdf(rows, k, cs, withPhotos){
     doc.setFillColor(229,25,43); doc.rect(0,0,W,78,'F');
     const lg = pdfLogo(doc, M, 14, 50); const BX = lg ? M+60 : M;
     doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(21); doc.text(BRANDP()+' x Stockroom', BX, 38);
-    doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.text(ascii(catTitle(cs))+' price list  |  '+ascii(day), BX, 58);
+    doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.text(ascii(title||catTitle(cs))+' price list  |  '+ascii(day), BX, 58);
     y = 96;
     doc.setTextColor(90,90,100); doc.setFontSize(9); doc.text(ascii(sizeNote(k))+'. Prices are each.', M, y); y += 18;
     tableHead();
@@ -1126,6 +1126,16 @@ function openPriceList(initialCat){
   if (!state.loaded.items){ toast('Still loading. Try again in a moment.'); return; }
   let size = 'all', stockOnly = true, withPhotos = true;
   let cs = (typeof initialCat==='string' && CATS.some(x=>x[0]===initialCat)) ? initialCat : 'all';
+  let q = '', qT = null; const picked = new Set();
+  // What the list shows: the category and stock filters, then the search.
+  const shown = () => { const t = q.trim().toLowerCase(); return priceRows(stockOnly, cs).filter(i=>!t || [i.name, i.sku, i.category, i.styleCode].some(v=>String(v||'').toLowerCase().includes(t))); };
+  // What the saved file holds: the ticked items when any are ticked, else everything shown.
+  const outRows = () => picked.size ? state.items.filter(i=>picked.has(i.id)).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''))) : shown();
+  const outCs = () => picked.size ? 'all' : cs;
+  const outTitle = () => { if (!picked.size) return q.trim() ? catTitle(cs)+' ('+q.trim()+')' : catTitle(cs); const r = outRows(); return r.length===1 ? String(r[0].name||'Item') : 'Selected items'; };
+  const searchIn = h('input',{class:'search',type:'search',placeholder:'Search items by name or SKU',autocomplete:'off',autocapitalize:'off','aria-label':'Search the price list'});
+  searchIn.addEventListener('input', ()=>{ clearTimeout(qT); qT = setTimeout(()=>{ q = searchIn.value; draw(); }, 150); });
+  const pickNote = h('div',{class:'hint',style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px'});
   const catHost = h('div',{class:'chips'});
   const segHost = h('div',{class:'chips'});
   const note = h('p',{class:'hint',style:'margin:-4px 0 10px'});
@@ -1137,21 +1147,27 @@ function openPriceList(initialCat){
   const htmlBtn = h('button',{class:'btn',type:'button'},'Save printable web page');
   const csvBtn = h('button',{class:'btn',type:'button'},'Save spreadsheet');
   const day = new Date().toISOString().slice(0,10);
-  const slug = () => catTitle(cs).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  const slug = () => outTitle().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
   function draw(){
     catHost.replaceChildren(...[['all','All products']].concat(CATS).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(cs===k),onclick:()=>{ cs = k; draw(); }}, l)));
     segHost.replaceChildren(...[['all','All sizes']].concat(SIZES).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(size===k),onclick:()=>{ size = k; draw(); }}, l)));
     note.textContent = sizeNote(size)+'.';
-    const rows = priceRows(stockOnly, cs);
+    const rows = shown();
+    const tick = i => { const cb = h('input',{type:'checkbox','aria-label':'Put '+(i.name||'this item')+' on the price list',style:'width:20px;height:20px;flex:none;accent-color:var(--accent)'}); cb.checked = picked.has(i.id);
+      cb.addEventListener('change', ()=>{ if (cb.checked) picked.add(i.id); else picked.delete(i.id); draw(); }); return cb; };
     const rowNode = i => size==='all'
-      ? h('div',{class:'row prow pall'}, h('div',{class:'name'}, i.name), h('div',{class:'meta',style:'margin-top:3px'}, h('span',{class:'sku'}, i.sku)), shoeSizesText(i, state.plQty) ? h('div',{class:'meta'}, shoeSizesText(i, state.plQty)) : null,
+      ? h('div',{class:'row prow pall'}, h('label',{style:'display:flex;gap:10px;align-items:center;cursor:pointer'}, tick(i), h('div',{class:'name'}, i.name)), h('div',{class:'meta',style:'margin-top:3px'}, h('span',{class:'sku'}, i.sku)), shoeSizesText(i, state.plQty) ? h('div',{class:'meta'}, shoeSizesText(i, state.plQty)) : null,
           h('div',{class:'p3'}, SIZES.map(([sk,sl])=>h('div',{}, h('span',{}, sl), h('b',{}, priceText(i,sk))))))
-      : h('div',{class:'row prow'}, h('div',{class:'main'}, h('div',{class:'name'}, i.name), h('div',{class:'meta'}, h('span',{class:'sku'}, i.sku)), shoeSizesText(i, state.plQty) ? h('div',{class:'meta'}, shoeSizesText(i, state.plQty)) : null), h('b',{class:'pprice'}, priceText(i,size)));
+      : h('label',{class:'row prow',style:'cursor:pointer'}, tick(i), h('div',{class:'main'}, h('div',{class:'name'}, i.name), h('div',{class:'meta'}, h('span',{class:'sku'}, i.sku)), shoeSizesText(i, state.plQty) ? h('div',{class:'meta'}, shoeSizesText(i, state.plQty)) : null), h('b',{class:'pprice'}, priceText(i,size)));
     const groups = cs==='all' ? CATS.map(([k,l])=>[l, rows.filter(i=>catKey(i.category)===k)]).filter(([,g])=>g.length) : (rows.length ? [[null, rows]] : []);
     listHost.replaceChildren(...(groups.length
       ? groups.flatMap(([l,g])=>[l ? h('div',{class:'grp'}, l) : null, h('div',{class:'panel'}, g.map(rowNode))].filter(Boolean))
-      : [h('p',{class:'empty'},'No items to list.')]));
-    pdfBtn.textContent = 'Save PDF to send ('+catTitle(cs)+')';
+      : [h('p',{class:'empty'}, q.trim() ? 'No items match "'+q.trim()+'".' : 'No items to list.')]));
+    pickNote.replaceChildren(...(picked.size
+      ? [h('span',{}, fmtN(picked.size)+' item'+(picked.size===1?'':'s')+' ticked. Only '+(picked.size===1?'it goes':'they go')+' on the price list.'), h('button',{class:'btn',type:'button',onclick:()=>{ picked.clear(); draw(); }},'Clear')]
+      : [h('span',{}, 'Tick items to make a price list of just those. Otherwise every item shown goes on it.')]));
+    const n = outRows().length;
+    pdfBtn.textContent = 'Save PDF to send ('+outTitle()+(n!==1 ? ', '+fmtN(n)+' items' : '')+')';
   }
   stockCb.addEventListener('change', ()=>{ stockOnly = stockCb.checked; draw(); });
   photoCb.addEventListener('change', ()=>{ withPhotos = photoCb.checked; });
@@ -1160,7 +1176,7 @@ function openPriceList(initialCat){
     if (!state.dl){ toast('Saving files is not available in this view.'); return; }
     pdfBtn.disabled = true; const label = pdfBtn.textContent; pdfBtn.textContent = 'Making PDF…';
     try {
-      const blob = await makePdf(priceRows(stockOnly, cs), size, cs, withPhotos);
+      const blob = await makePdf(outRows(), size, outCs(), withPhotos, outTitle());
       await state.dl.save({filename: slug()+'-price-list-'+day+'.pdf', data: blob});
     } catch(e){
       if (!(e && e.code==='declined')) toast('Could not make the PDF here. Use Save printable web page instead.');
@@ -1169,10 +1185,10 @@ function openPriceList(initialCat){
   });
   htmlBtn.addEventListener('click', async ()=>{
     if (!state.dl){ toast('Saving files is not available in this view.'); return; }
-    try { await state.dl.save({filename: slug()+'-price-list-'+day+'.html', data:priceListHtml(priceRows(stockOnly, cs), size, cs)}); }
+    try { await state.dl.save({filename: slug()+'-price-list-'+day+'.html', data:priceListHtml(outRows(), size, outCs(), outTitle())}); }
     catch(e){ if (!e || e.code!=='declined') toast('Could not save the file.'); }
   });
-  csvBtn.addEventListener('click', ()=>saveCsv(slug()+'-price-list-'+day+'.csv', [['SKU','Item','Category','Sizes'].concat(SIZES.map(([k,l])=>l+' ('+(k==='small' ? '1+' : fmtN(sizeQty(k))+'+')+')'))].concat(priceRows(stockOnly, cs).map(i=>[i.sku,i.name,catLabel(i.category),shoeSizesText(i,state.plQty).replace(/^[^:]*: /,'')].concat(SIZES.map(([k])=>priceFor(i,sizeQty(k))))))));
+  csvBtn.addEventListener('click', ()=>saveCsv(slug()+'-price-list-'+day+'.csv', [['SKU','Item','Category','Sizes'].concat(SIZES.map(([k,l])=>l+' ('+(k==='small' ? '1+' : fmtN(sizeQty(k))+'+')+')'))].concat(outRows().map(i=>[i.sku,i.name,catLabel(i.category),shoeSizesText(i,state.plQty).replace(/^[^:]*: /,'')].concat(SIZES.map(([k])=>priceFor(i,sizeQty(k))))))));
   const medIn = h('input',{type:'number',min:'2',step:'1',inputmode:'numeric',value:String(state.orderQty.medium)});
   const larIn = h('input',{type:'number',min:'2',step:'1',inputmode:'numeric',value:String(state.orderQty.large)});
   const sizeErr = h('p',{class:'err'});
@@ -1186,6 +1202,7 @@ function openPriceList(initialCat){
   draw();
   openSheet('Price list', h('div',{},
     catHost, segHost, note,
+    h('div',{class:'searchrow',style:'margin:0 0 10px'}, searchIn), pickNote,
     h('label',{class:'check'}, stockCb, 'Only items in stock'),
     h('label',{class:'check'}, photoCb, 'Include photos in the PDF'),
     h('label',{class:'check'}, qtyCb, 'Show how many pairs per size'),
@@ -1953,6 +1970,9 @@ function bucketChart(title, bk, fmt){
 }
 
 /* ---------- reports ---------- */
+// Which product a sale counts towards: its item, or for a custom line (no item) the name typed for it, so each
+// custom item gets its own row instead of all of them sharing the one "CUSTOM" code.
+const productKey = s => s.itemId || ((s.custom || s.sku==='CUSTOM') ? 'custom:'+String(s.name||'').trim().toLowerCase() : s.sku);
 function aggBy(sales, keyFn, labelFn){
   const m = new Map();
   for (const s of sales){
@@ -1972,7 +1992,7 @@ function barBlock(title, arr, subFn){
       r.sub ? h('div',{class:'bs'}, r.sub) : null)) : h('div',{class:'meta'},'Nothing yet.'));
 }
 function profitBlock(sales){
-  const rows = aggBy(sales, s=>s.itemId||s.sku, s=>s.name).map(e=>Object.assign(e,{profit:round2(e.rev-e.cost)})).sort((a,b)=>b.profit-a.profit);
+  const rows = aggBy(sales, productKey, s=>s.name).map(e=>Object.assign(e,{profit:round2(e.rev-e.cost)})).sort((a,b)=>b.profit-a.profit);
   const top = rows.slice(0,8); const max = Math.max(0, ...top.map(r=>r.profit));
   const sub = e=>fmtN(e.units)+' units · '+money(round2(e.rev))+' sales · '+(e.cost>0 ? pct(e.profit,e.rev)+'% margin' : 'no cost entered');
   const thin = rows.filter(r=>r.rev>0 && r.cost>0 && r.profit/r.rev<0.15).sort((a,b)=>a.profit/a.rev-b.profit/b.rev).slice(0,5);
@@ -1987,10 +2007,12 @@ function renderReports(){
   if (state.status==='offline' && !state.loaded.sales){ host.append(h('p',{class:'empty'},'Reports cannot load because storage is not available in this view.')); return; }
   if (!state.loaded.sales || !state.loaded.items || !state.loaded.customers || !state.loaded.invoices){ host.append(h('p',{class:'empty'},'Loading reports…')); return; }
   if (state.rview==='tiktok' && !state.tiktokOn) state.rview = 'sales';
-  if (state.rview==='apps' && !state.isAdmin) state.rview = 'sales';
-  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']], state.isAdmin ? [['apps','Applications']] : []).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
+  if ((state.rview==='apps' || state.rview==='portal') && !state.isAdmin) state.rview = 'sales';
+  const pw = portalWaiting();
+  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']], state.isAdmin ? [['portal','Order portal'+(pw ? ' ('+pw+')' : '')],['apps','Applications']] : []).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
   if (state.rview==='bills'){ renderBills(); return; }
   if (state.rview==='apps'){ renderApplications(); return; }
+  if (state.rview==='portal'){ renderPortal(); return; }
   host.append(rangeChips(state.rrange, renderList));
   const b = rangeBounds(state.rrange);
   if (state.rview==='shipping'){ renderShipping(b); return; }
@@ -2014,7 +2036,7 @@ function renderReports(){
   const prof = e => 'profit '+money(round2(e.rev-e.cost))+' · '+fmtN(e.units)+' units';
   host.append(profitBlock(sales));
   host.append(barBlock('Sales by category', aggBy(sales, s=>{ const it = itemMap[s.itemId]; return it ? catKey(it.category) : (s.custom ? 'custom' : 'gone'); }, (s,k)=>k==='gone' ? 'Deleted items' : k==='custom' ? 'Custom items' : catLabel(k)), prof));
-  host.append(barBlock('Best selling products', aggBy(sales, s=>s.itemId||s.sku, s=>s.name).slice(0,8), prof));
+  host.append(barBlock('Best selling products', aggBy(sales, productKey, s=>s.name).slice(0,8), prof));
   host.append(barBlock('Top customers', aggBy(sales, s=>s.customerId||'none', s=>s.customerName||'No customer').slice(0,8), e=>e.orders.size+' order'+(e.orders.size===1?'':'s')+' · profit '+money(round2(e.rev-e.cost))));
   host.append(barBlock('Sales by customer type', aggBy(sales, s=>{ if (!s.customerId) return 'none'; const c = custMap[s.customerId]; return c ? (c.type||'notset') : 'gone'; }, (s,k)=>k==='none' ? 'No customer' : k==='gone' ? 'Deleted customers' : k==='notset' ? 'Type not set' : ctypeLabel(k)), prof));
 }
@@ -2060,6 +2082,190 @@ async function loadApplications(quiet){
   if (state.tab==='reports' && state.rview==='apps' && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
 }
 setInterval(()=>{ if (state.tab==='reports' && state.rview==='apps' && !document.hidden && Date.now()-(state.appsAt||0) > 55000) loadApplications(true); }, 15000);
+
+/* ---------- customer order portal (Reports → Order portal) ---------- */
+// Wholesale customers sign up at order.html?shop=<key>; owners and admins approve them here and turn their
+// orders into invoices through the cart (state.cart.portalOrder marks the order invoiced when the invoice is made).
+const PO_STATUS = [['new','New'],['invoiced','Invoiced'],['declined','Declined'],['cancelled','Cancelled by customer']];
+const poBadge = o => h('span',{class:'badge '+({new:'b-bad',invoiced:'b-in',declined:'b-out',cancelled:'b-out'}[o.status] || 'b-out')}, (PO_STATUS.find(x=>x[0]===o.status) || [0,o.status])[1] + (o.status==='invoiced' && o.invoice_no ? ' · '+o.invoice_no : ''));
+const paBadge = a => h('span',{class:'badge '+({pending:'b-bad',approved:'b-in',blocked:'b-out'}[a.status] || 'b-out')}, {pending:'Waiting for approval',approved:'Approved',blocked:'Blocked'}[a.status] || a.status);
+let portalApi = null;
+async function portalRuntime(){ if (!portalApi) portalApi = await window.claude.use('portal'); return portalApi; }
+async function loadPortal(quiet){
+  if (state.portalLoading || !state.isAdmin) return;
+  state.portalLoading = true;
+  try {
+    const api = await portalRuntime();
+    const [settings, accounts, orders] = await Promise.all([api.settings(), api.accounts(), api.orders()]);
+    state.portal = {settings, accounts, orders}; state.portalErr = '';
+  } catch(e){ state.portalErr = e.message || 'Could not load the order portal.'; if (!state.portal) state.portal = {settings:null, accounts:[], orders:[]}; }
+  state.portalLoading = false; state.portalAt = Date.now();
+  if (state.tab==='reports' && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
+}
+setInterval(()=>{ if (state.isAdmin && state.status==='live' && !document.hidden && Date.now()-(state.portalAt||0) > (state.tab==='reports' && state.rview==='portal' ? 55000 : 300000)) loadPortal(true); }, 15000);
+const portalWaiting = () => state.portal ? state.portal.orders.filter(o=>o.status==='new').length + state.portal.accounts.filter(a=>a.status==='pending').length : 0;
+const portalAccountOf = o => (state.portal && state.portal.accounts || []).find(a=>a.user_id===o.user_id) || null;
+const portalWho = a => a ? (a.shop ? a.shop+' · '+a.name : a.name) : 'Customer';
+
+function renderPortal(){
+  if (!state.portal){ host.append(h('p',{class:'empty'},'Loading the order portal…')); loadPortal(); return; }
+  const P = state.portal;
+  host.append(h('div',{class:'billtop'},
+    h('div',{}, h('b',{}, 'Order portal'), h('span',{}, 'Wholesale customers see your stock and order-size prices, and send orders for you to turn into invoices.')),
+    h('button',{class:'btn',type:'button',onclick:()=>{ toast('Checking for new orders…'); loadPortal(); }}, 'Refresh')));
+  if (state.portalErr) host.append(h('p',{class:'err',style:'margin:0 2px 12px'}, state.portalErr));
+  const pending = P.accounts.filter(a=>a.status==='pending');
+  host.append(h('div',{class:'sum'}, stat(String(P.orders.filter(o=>o.status==='new').length),'new orders'), stat(String(pending.length),'waiting for approval'), stat(String(P.accounts.filter(a=>a.status==='approved').length),'approved customers')));
+  host.append(portalSettingsCard(P.settings));
+  if (pending.length){
+    host.append(h('div',{class:'grp'}, 'Waiting for approval ', h('span',{}, String(pending.length))));
+    host.append(h('div',{class:'row wide'}, pending.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a))),
+      h('span',{class:'attc','aria-hidden':'true'},'›')))));
+  }
+  const f = state.pofilter || 'new';
+  host.append(h('div',{class:'grp'}, 'Orders'));
+  host.append(h('div',{class:'chips'}, PO_STATUS.concat([['all','All']]).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.pofilter = k; renderList(); }}, l + (k==='all' ? '' : ' '+P.orders.filter(o=>o.status===k).length)))));
+  const list = P.orders.filter(o=>f==='all' || o.status===f);
+  if (!list.length) host.append(h('p',{class:'empty'}, f==='new' ? 'No new orders. New orders from your customers show up here.' : 'No orders here.'));
+  else host.append(h('div',{class:'row wide'}, list.map(o=>{ const a = portalAccountOf(o); const units = (o.lines||[]).reduce((s,l)=>s+int(l.qty),0);
+    return h('button',{class:'att billrow',type:'button',onclick:()=>openPortalOrder(o.id)},
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [fmtDateTime(o.created_at), fmtN(units)+' unit'+(units===1?'':'s'), money(o.est_total)].join(' · ')), h('span',{class:'billbadges'}, poBadge(o))),
+      h('span',{class:'attc','aria-hidden':'true'},'›')); })));
+  const others = P.accounts.filter(a=>a.status!=='pending');
+  if (others.length){
+    host.append(h('div',{class:'grp'}, 'Customers ', h('span',{}, String(others.length))));
+    host.append(h('div',{class:'row wide'}, others.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a))),
+      h('span',{class:'attc','aria-hidden':'true'},'›')))));
+  }
+}
+
+function portalSettingsCard(st){
+  const box = h('div',{class:'row wide',style:'margin-bottom:12px;display:grid;gap:10px;padding:16px'});
+  const err = h('p',{class:'err',style:'margin:0;min-height:0'});
+  const welcome = h('textarea',{rows:2,maxlength:'600',placeholder:'Welcome message customers see (optional), e.g. Orders placed by 2pm ship the same day.'}, st ? st.welcome : '');
+  if (!st){
+    const suggest = String(BRAND()||'shop').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40) || 'shop';
+    const key = h('input',{class:'search',value:suggest.length>=3 ? suggest : suggest+'-shop','aria-label':'Link name',autocomplete:'off',spellcheck:'false'});
+    const on = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+      on.disabled = true; err.textContent = '';
+      try { await (await portalRuntime()).setSettings(key.value, true, welcome.value); toast('Order portal is on'); await loadPortal(); }
+      catch(e){ err.textContent = e.message; on.disabled = false; }
+    }}, 'Turn on the order portal');
+    box.append(h('b',{}, 'Set up your order page'), h('span',{class:'hint'}, 'Pick a short name for your link (letters, numbers and dashes). Customers open the link, create an account, and you approve them here.'), key, welcome, err, h('div',{}, on));
+    return box;
+  }
+  const save = async (enabled)=>{ err.textContent = ''; try { await (await portalRuntime()).setSettings(st.key, enabled, welcome.value); toast(enabled===st.enabled ? 'Saved' : enabled ? 'Order portal is on' : 'Order portal switched off'); await loadPortal(); } catch(e){ err.textContent = e.message; } };
+  box.append(
+    h('div',{style:'display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap'},
+      h('div',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, st.enabled ? 'Your order page is on' : 'Your order page is off'), h('span',{class:'hint',style:'overflow-wrap:anywhere'}, st.url)),
+      h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
+        h('button',{class:'btn primary',type:'button',onclick:async()=>{ try { await navigator.clipboard.writeText(st.url); toast('Link copied. Send it to your wholesale customers.'); } catch(e){ toast('Press and hold the link to copy it.'); } }}, 'Copy link'),
+        h('a',{class:'btn',href:st.url,target:'_blank',rel:'noopener',style:'text-decoration:none;color:inherit'}, 'Open'),
+        h('button',{class:'btn',type:'button',onclick:()=>save(!st.enabled)}, st.enabled ? 'Switch off' : 'Switch on'))),
+    h('details',{}, h('summary',{style:'cursor:pointer;color:var(--muted);font-size:14px'}, 'Welcome message'), h('div',{style:'display:grid;gap:8px;margin-top:8px'}, welcome, h('div',{}, h('button',{class:'btn',type:'button',onclick:()=>save(st.enabled)}, 'Save message')))),
+    h('span',{class:'hint'}, 'Approved customers see items in stock that have a price, with exact quantities and your Small / Medium / Large prices. They never see costs or notes.'),
+    err);
+  return box;
+}
+
+function openPortalAccount(userId){
+  const a = (state.portal && state.portal.accounts || []).find(x=>x.user_id===userId); if (!a) return;
+  const err = h('p',{class:'err'});
+  const linked = a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
+  const sel = h('select',{}, h('option',{value:'__new'}, '+ New customer: '+(a.shop || a.name)), sortedCustomers().map(c=>h('option',{value:c.id}, c.name + (c.handle ? ' ('+c.handle+')' : ''))));
+  sel.value = linked || '__new';
+  const act = async (status)=>{
+    err.textContent = '';
+    let cid = null;
+    if (status==='approved'){
+      cid = sel.value;
+      if (cid==='__new'){
+        const ok = await write(async()=>{ const ref = state.db.collection('customers').doc(); await ref.set({name:a.shop || a.name, type:'wholesale', handle:'', phone:a.phone||'', email:a.email||'', addresses:a.address ? [{label:'Shipping', text:a.address}] : [], address:'', notes:'Wholesale portal: '+a.name+(a.shop ? ' ('+a.shop+')' : ''), createdAt:nowIso()}); cid = ref.id; });
+        if (!ok || cid==='__new'){ err.textContent = 'Could not add the customer.'; return; }
+      } else {
+        // Linking to a customer already in Stockroom: fill in what their profile is missing.
+        const c = state.customers.find(x=>x.id===cid);
+        if (c){
+          const addrs = addrList(c), norm = t=>String(t||'').replace(/\s+/g,' ').trim().toLowerCase();
+          const patch = {};
+          if (!c.phone && a.phone) patch.phone = a.phone;
+          if (!c.email && a.email) patch.email = a.email;
+          if (a.address && !addrs.some(x=>norm(x.text)===norm(a.address))){ patch.addresses = addrs.concat([{label:'Shipping', text:a.address}]); patch.address = ''; }
+          if (Object.keys(patch).length) await write(()=>state.db.collection('customers').doc(cid).update(Object.assign(patch, {updatedAt:nowIso()})));
+        }
+      }
+    }
+    try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); }
+    catch(e){ err.textContent = e.message; }
+  };
+  const line = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere'}, v)) : null;
+  openSheet(portalWho(a), h('div',{style:'display:grid;gap:14px'},
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, paBadge(a), h('span',{class:'hint'}, 'Signed up '+fmtDate(a.created_at))),
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Ship to', (a.address||'').replace(/\n/g, ', '))),
+    a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new wholesale customer. Their phone, email and shipping address are saved to the customer.') : null,
+    err,
+    h('div',{class:'foot',style:'flex-wrap:wrap'},
+      a.status==='approved'
+        ? [h('button',{class:'btn',type:'button',onclick:()=>act('blocked')}, 'Block'), h('button',{class:'btn primary',type:'button',onclick:()=>act('approved')}, 'Save')]
+        : a.status==='blocked'
+          ? [h('button',{class:'btn primary',type:'button',onclick:()=>act('pending')}, 'Unblock (back to waiting)')]
+          : [h('button',{class:'btn',type:'button',onclick:()=>act('blocked')}, 'Block'), h('button',{class:'btn primary',type:'button',onclick:()=>act('approved')}, 'Approve')])));
+}
+
+function openPortalOrder(id){
+  const o = (state.portal && state.portal.orders || []).find(x=>x.id===id); if (!o) return;
+  const a = portalAccountOf(o);
+  const err = h('p',{class:'err'});
+  const reply = h('textarea',{rows:2,maxlength:'600',placeholder:'Why you are declining (the customer sees this)'}, o.reply || '');
+  // How each line looks against stock and prices now.
+  const checks = (o.lines||[]).map(l=>{
+    const it = state.items.find(i=>i.id===l.id); const q = int(l.qty);
+    let have = it ? (isSized(it) ? (sizeMapOf(it)[l.size || 'Unsized']||0) : (it.qty||0)) : 0;
+    const now = it ? priceFor(it, q) : 0;
+    return {l, it, q, have, now, short: !it || q > have};
+  });
+  const short = checks.filter(c=>c.short);
+  let sure = false;
+  const loadIntoCart = ()=>{
+    const C = state.cart;
+    if (C.lines.length && C.portalOrder!==o.id && !sure){ sure = true; err.textContent = 'Your cart already has items. Tap Make invoice again to replace them with this order.'; return; }
+    const cid = a && a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
+    let uid = C.uid||0;
+    Object.assign(C, {cid:cid || (a ? '__new' : ''), newName:cid ? '' : (a ? (a.shop || a.name) : ''), newHandle:'', newType:'wholesale', ship:'', note:'', date:'', carry:null, portalOrder:o.id,
+      lines:checks.filter(c=>c.it && c.have>0).map(c=>({uid:++uid, id:c.it.id, size:isSized(c.it) ? (c.l.size || 'Unsized') : '', qty:String(Math.min(c.q, c.have)), level:'auto', touched:false, priceVal:'', needPrice:!!c.l.on_request && !(num(c.it.price) > 0)}))});
+    C.uid = uid;
+    closeSheet(); startInvoice(); drawCart();
+    toast(short.length ? 'Order loaded. Some lines were cut to what is in stock.' : C.lines.some(l=>l.needPrice) ? 'Order loaded. Set a price for the items marked "price on request", then tap Create invoice.' : 'Order loaded into the cart. Check it, then tap Create invoice.');
+  };
+  const setStatus = async (status, invoiceNo)=>{
+    err.textContent = '';
+    if (status==='declined' && !reply.value.trim()){ err.textContent = 'Add a short reason for the customer.'; reply.focus(); return; }
+    try { await (await portalRuntime()).setOrder(o.id, status, invoiceNo || '', status==='declined' ? reply.value.trim() : ''); closeSheet(); toast(status==='declined' ? 'Order declined' : 'Order is new again'); await loadPortal(); }
+    catch(e){ err.textContent = e.message; }
+  };
+  openSheet('Order from '+portalWho(a), h('div',{style:'display:grid;gap:12px'},
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, poBadge(o), h('span',{class:'hint'}, fmtDateTime(o.created_at))),
+    a ? h('div',{class:'hint'}, [a.email, a.phone].filter(Boolean).join(' · ')) : null,
+    h('div',{class:'row wide',style:'display:grid;gap:0'}, checks.map(c=>h('div',{class:'hrow2'},
+      h('span',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, fmtN(c.q)+' × '+(c.l.name || 'Item')+(c.l.size && c.l.size!=='Unsized' ? ' · size '+c.l.size : '')),
+        h('span',{class:'hint'}, (c.l.sku ? c.l.sku+' · ' : '')+(c.l.on_request ? 'Price on request'+(c.it && c.now > 0 ? ' · now '+money(c.now) : ' · you set it on the invoice') : money(c.l.price)+' each when ordered'+(c.it && round2(c.now)!==round2(c.l.price) ? ' · now '+money(c.now) : '')))),
+      o.status==='new' && c.short ? h('span',{class:'badge b-bad'}, c.it ? 'Only '+fmtN(c.have)+' left' : 'Item deleted') : h('b',{}, c.l.on_request ? 'Price on request' : money(round2(c.q*c.l.price)))))),
+    h('div',{style:'display:flex;justify-content:space-between;font-weight:700'}, h('span',{}, 'Estimated total'+((o.lines||[]).some(l=>l.on_request) ? ' (priced items only)' : '')), h('span',{}, money(o.est_total))),
+    o.note ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Their note'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.note)) : null,
+    o.reply ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Your reply'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.reply)) : null,
+    o.status==='invoiced' && o.invoice_no ? h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); openInvoice(o.invoice_no); }}, 'Open invoice '+o.invoice_no) : null,
+    o.status==='new' ? h('details',{}, h('summary',{style:'cursor:pointer;color:var(--muted);font-size:14px'}, 'Decline this order'), h('div',{style:'display:grid;gap:8px;margin-top:8px'}, reply, h('div',{}, h('button',{class:'btn',type:'button',onclick:()=>setStatus('declined')}, 'Decline order')))) : null,
+    err,
+    o.status==='new' ? h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:loadIntoCart}, 'Make invoice') : null,
+    o.status==='declined' ? h('button',{class:'btn',type:'button',onclick:()=>setStatus('new')}, 'Move back to new') : null));
+}
+// After the cart makes an invoice for a portal order, mark the order invoiced so the customer sees it.
+async function portalInvoiced(orderId, invNo){
+  try { await (await portalRuntime()).setOrder(orderId, 'invoiced', invNo, ''); loadPortal(true); }
+  catch(e){ setBanner('The invoice was made, but the portal order could not be marked invoiced: '+e.message); }
+}
 
 function renderApplications(){
   if (!state.apps){ host.append(h('p',{class:'empty'},'Loading applications…')); loadApplications(); return; }
@@ -3074,7 +3280,7 @@ function renderHome(){
   const prof = e => state.isAdmin ? fmtN(e.units)+' units · profit '+money(round2(e.rev-e.cost)) : fmtN(e.units)+' units';
   if (inRange.length){
     put.append(h('div',{style:'height:12px'}));
-    put.append(barBlock('Top sellers · '+periodName.toLowerCase(), aggBy(inRange, s=>s.itemId||s.sku, s=>s.name).slice(0,5), prof));
+    put.append(barBlock('Top sellers · '+periodName.toLowerCase(), aggBy(inRange, productKey, s=>s.name).slice(0,5), prof));
     put.append(barBlock('Top customers · '+periodName.toLowerCase(), aggBy(inRange, s=>s.customerId||'none', s=>s.customerName||'No customer').slice(0,5), e=>e.orders.size+' order'+(e.orders.size===1?'':'s')));
   }
   sec(R,5);
@@ -3621,7 +3827,7 @@ function cartPanel(withTitle){
     }
     const it = cartItem(ln); if (!it) return null; const sn = isSized(it);
     const qty = h('input',{type:'number',min:'1',step:'1',inputmode:'numeric',value:String(ln.qty)});
-    const price = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:String(cartPrice(ln))});
+    const price = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:ln.needPrice && !ln.touched ? '' : String(cartPrice(ln)),placeholder:ln.needPrice ? 'Set price' : null});
     const tp = tierPrices(it);
     const curLvl = ()=>ln.touched ? 'custom' : ln.level;
     const chipBtns = [['auto','Auto'],['small','Small '+money(tp.small)],['medium','Medium '+money(tp.medium)],['large','Large '+money(tp.large)]].map(([k,l])=>h('button',{class:'chip',type:'button','data-lv':k,'aria-pressed':String(curLvl()===k),onclick:()=>{ ln.level = k; ln.touched = false; chipBtns.forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.lv===k))); recalc(); }}, l));
@@ -3644,7 +3850,11 @@ function cartPanel(withTitle){
   }).filter(Boolean);
   const btn = h('button',{class:'btn primary',type:'submit',style:'width:100%'},'Create invoice');
   const form = h('form',{novalidate:true},
-    withTitle ? h('div',{style:'display:flex;justify-content:space-between;align-items:center;margin:0 0 10px'}, h('h2',{style:'margin:0;font-size:20px'},'Cart'), C.lines.length ? h('button',{class:'linkdanger',type:'button',onclick:()=>{ C.lines = []; drawCart(); }},'Clear') : null) : null,
+    withTitle ? h('div',{style:'display:flex;justify-content:space-between;align-items:center;margin:0 0 10px'}, h('h2',{style:'margin:0;font-size:20px'},'Cart'), C.lines.length ? h('button',{class:'linkdanger',type:'button',onclick:()=>{ C.lines = []; C.portalOrder = null; drawCart(); }},'Clear') : null) : null,
+    C.portalOrder ? (()=>{ const o = state.portal && state.portal.orders.find(x=>x.id===C.portalOrder); const a = o ? portalAccountOf(o) : null;
+      return h('div',{class:'row wide',style:'display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;margin:0 0 10px;border-color:var(--accent)'},
+        h('span',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, 'Portal order'+(a ? ' from '+portalWho(a) : '')), h('span',{class:'hint'}, o && o.note ? 'Their note: '+o.note : 'Creating this invoice marks their order as invoiced.')),
+        h('button',{class:'btn',type:'button',style:'padding:6px 10px',onclick:()=>{ C.portalOrder = null; drawCart(); }}, 'Unlink')); })() : null,
     field('Customer', sel), newBox, carryBox,
     h('div',{style:'display:flex;justify-content:space-between;align-items:center'}, h('div',{class:'hh',style:'margin:0'},'Items'), h('button',{class:'btn',type:'button',style:'padding:6px 12px',onclick:addCustomLine},'+ Custom item')),
     C.lines.length > 1 ? h('div',{}, h('div',{class:'lbl'},'Set price level for all items'), h('div',{class:'chips lvchips'}, [['auto','Auto'],['small','Small'],['medium','Medium'],['large','Large']].map(([k,l])=>h('button',{class:'chip',type:'button',onclick:()=>{ C.lines.forEach(x=>{ x.level = k; x.touched = false; }); drawCart(); }}, l)))) : null,
@@ -3667,6 +3877,7 @@ function cartPanel(withTitle){
       if (!it){ err.textContent = 'An item in the cart no longer exists.'; return; }
       if (q < 1){ err.textContent = 'Enter a quantity of at least 1 for '+it.sku+'.'; return; }
       if (cartPrice(ln) < 0){ err.textContent = 'Check the price for '+it.sku+'.'; return; }
+      if (ln.needPrice && !ln.touched){ err.textContent = 'Enter a price for '+(it.name || it.sku)+' (the customer ordered it at "price on request").'; return; }
       need.set(it.id, (need.get(it.id)||0)+q);
       if (isSized(it)){ const k = it.id+'|'+ln.size; needSz.set(k, (needSz.get(k)||0)+q); }
     }
@@ -3698,7 +3909,8 @@ function cartPanel(withTitle){
       if (sh>0 || nt || carry) await saveInvoiceMeta(invNo, Object.assign({shipping:sh, note:nt}, carry ? {carry:true} : {}));
     });
     if (ok){
-      Object.assign(state.cart, {cid:'', lines:[], ship:'', note:'', newName:'', newHandle:'', newType:'', date:'', carry:null});
+      if (C.portalOrder) portalInvoiced(C.portalOrder, invNo);
+      Object.assign(state.cart, {cid:'', lines:[], ship:'', note:'', newName:'', newHandle:'', newType:'', date:'', carry:null, portalOrder:null});
       if (cartHost && cartHost.id!=='cartDock') closeSheet();
       drawCart(); toast('Created '+invNo+' · '+money(grand)); setTimeout(()=>openInvoice(invNo), 400);
     } else btn.disabled = false;
@@ -6574,7 +6786,8 @@ renderStatus(); renderTab();
     try { state.isAdmin = user ? ((await user.isOwner()) || (await user.canEdit())) : true; } catch(e){ state.isAdmin = true; }
     if (dl && state.isAdmin) $('#exportBtn').hidden = false;
     if (state.isAdmin) $('#tvBtn').hidden = false;
-    window.claude.use('operator').then(op=>op.status()).then(st=>{ $('#opBtn').hidden = !st.enabled; }).catch(()=>{});
+    Promise.all([window.claude.use('operator').then(op=>op.status()), user ? user.can('data.write') : true])
+      .then(([st, canWrite])=>{ $('#opBtn').hidden = !(st.enabled && canWrite); }).catch(()=>{});
     if (state.sample && state.isAdmin) $('#askBtn').hidden = false;
     if (state.sample && state.isAdmin) $('#liveBtn').hidden = false;
     renderStatus(); renderTab();
@@ -6592,6 +6805,7 @@ renderStatus(); renderTab();
     try { const can = user ? await user.can('data.write') : null; if (can===false){ state.canWrite = false; setBanner('You have view-only access. You can look at the data but not change it.'); } } catch(e){}
     state.status = 'live'; renderStatus();
     subscribe();
+    if (state.isAdmin) setTimeout(()=>loadPortal(true), 1500);
   } catch(e){
     state.status = 'offline'; renderStatus();
     setBanner('Could not connect to your data, so nothing you enter will be kept. Check your connection and reload the page.');

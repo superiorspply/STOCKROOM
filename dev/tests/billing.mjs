@@ -23,7 +23,7 @@ try {
 
   const gateEl = P.locator('#gate');
   await gateEl.getByText('Start using Stockroom').waitFor({timeout:10000});
-  check(await gateEl.getByText('$100').isVisible(), 'a new company sees the $100/month paywall');
+  check(await gateEl.getByText('$100 / month').isVisible(), 'a new company sees the $100/month paywall');
   check(await P.locator('#status.live').count() === 0, 'the app does not open before paying');
   // (The database's own refusal is checked in supabase/tests/security_test.sql.)
 

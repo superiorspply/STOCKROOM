@@ -46,12 +46,15 @@ try {
   await line(2).getByLabel('Category').selectOption('squishy');
   await line(2).getByLabel('Quantity').fill('100'); await line(2).getByLabel('Cost each ($)').fill('1.5');
   await P.getByLabel('Shipping ($)').fill('40'); await P.getByLabel('Other fees ($)').fill('10');
+  await P.getByLabel('Cash amount').fill('100');
+  check((await P.locator('.sheet .paysum').textContent()).includes('$400.00 still owed'), 'the form shows what is still owed after a cash payment up front');
   check((await P.locator('.sheet .stickyfoot').textContent()).includes('total $500.00'), 'the form adds up the total (60 + 240 + 150 + 40 + 10)');
   await P.screenshot({path:'/tmp/purchasing-form.png'});
   await P.getByRole('button', {name:'Save purchase'}).click();
   await P.getByRole('heading', {name:'PO-0001'}).waitFor({timeout:8000});
   let [po] = await purchases();
-  check(po && po.no === 'PO-0001' && po.vendor === 'Plug Wholesale' && po.lines.length === 3 && !po.paid && !po.received, 'the purchase is saved as PO-0001, unpaid and not received');
+  check(po && po.no === 'PO-0001' && po.vendor === 'Plug Wholesale' && po.lines.length === 3 && !po.paid && !po.received && po.payments.length === 1 && po.payments[0].method === 'Cash' && po.payments[0].amount === 100, 'the purchase is saved as PO-0001 with $100 cash paid, not received');
+  check((await P.locator('.sheet').textContent()).includes('Partly paid · $400.00 left'), 'the purchase shows partly paid with what is left');
   check((await items()).Widget.qty === 10, 'saving a purchase does not change inventory');
   await P.waitForTimeout(400); await P.screenshot({path:'/tmp/purchasing-view.png'});
 
@@ -64,13 +67,29 @@ try {
   check(pdf.slice(0, 5).toString() === '%PDF-' && dl2.suggestedFilename() === 'po-0001-plug-wholesale.pdf', 'the PDF is saved as po-0001-plug-wholesale.pdf');
   fs.writeFileSync('/tmp/purchasing-po.html', html); fs.writeFileSync('/tmp/purchasing-po.pdf', pdf);
 
-  // Paid.
-  await P.getByRole('button', {name:'Mark as paid'}).click();
-  await P.getByLabel('Paid with').selectOption('Wire');
-  await P.getByRole('button', {name:'Mark as paid'}).click();
+  // Pay the rest split across Zelle and a wire.
+  await P.getByRole('button', {name:'Record payment'}).click();
+  await P.getByLabel('Zelle amount').fill('250');
+  await P.locator('.payrow', {hasText:'Wire'}).getByRole('button', {name:'Rest'}).click();
+  check(await P.getByLabel('Wire amount').inputValue() === '150', 'Rest fills in what is left');
+  await P.getByRole('button', {name:'Save payment'}).click();
   await P.getByRole('heading', {name:'PO-0001'}).waitFor();
   [po] = await purchases();
-  check(po.paid && po.paidHow === 'Wire' && /^\d{4}-\d\d-\d\d$/.test(po.paidOn), 'marking it paid keeps how and when');
+  check(po.paid && po.payments.map(x => x.method + ' ' + x.amount).join(', ') === 'Cash 100, Zelle 250, Wire 150', 'the payments are kept by method and the purchase is paid');
+  const [dl3] = await Promise.all([P.waitForEvent('download'), P.getByRole('button', {name:'Printable page'}).click()]);
+  const html2 = fs.readFileSync(await dl3.path(), 'utf8');
+  check(html2.includes('Paid · Zelle') && html2.includes('Paid · Wire') && html2.includes('Paid in full'), 'the purchase order lists each payment');
+  // Remove one: back to partly paid.
+  await P.locator('.payline', {hasText:'Wire'}).getByRole('button', {name:'Remove'}).click();
+  await P.getByRole('button', {name:'Remove', exact:true}).last().click();
+  await P.getByText('Partly paid · $150.00 left').waitFor({timeout:8000});
+  check(!(await purchases())[0].paid, 'removing a payment makes it partly paid again');
+  await P.waitForTimeout(400); await P.screenshot({path:'/tmp/purchasing-paid.png'});
+  await P.getByRole('button', {name:'Record payment'}).click();
+  await P.waitForTimeout(300); await P.screenshot({path:'/tmp/purchasing-pay.png'});
+  await P.locator('.payrow', {hasText:'Check'}).getByRole('button', {name:'Rest'}).click();
+  await P.getByRole('button', {name:'Save payment'}).click();
+  await P.getByRole('heading', {name:'PO-0001'}).waitFor();
 
   // Receive, spreading shipping and fees over the costs.
   await P.getByRole('button', {name:'Receive into inventory'}).click();

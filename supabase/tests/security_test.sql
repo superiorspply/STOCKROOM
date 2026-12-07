@@ -499,6 +499,34 @@ select t.works($$select public.portal_order_set((select v::uuid from ids where k
 select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
 select t.ok(t.count($$select * from public.portal_my_orders('acme-shop') where status = 'invoiced' and invoice_no = 'INV-0042'$$) = 1, 'portal: the customer sees the invoice number');
 select t.fails($$select public.portal_cancel('acme-shop', (select id from public.portal_my_orders('acme-shop') where status = 'invoiced'))$$, 'portal: an invoiced order cannot be cancelled');
+-- An approved customer gets nothing beyond the portal functions.
+select t.ok(t.count('select * from public.docs') = 0 and t.count('select * from public.companies') = 0 and t.count('select * from public.members') = 0
+  and t.count('select * from public.invites') = 0 and t.count('select * from public.applications') = 0 and t.count('select * from public.apply_forms') = 0
+  and t.count('select * from public.portal_accounts') = 0 and t.count('select * from public.portal_orders') = 0 and t.count('select * from public.portal_settings') = 0
+  and t.count('select * from public.tiktok_statements') = 0 and t.count('select * from public.support_log') = 0, 'portal: an approved customer reads no tables at all');
+select t.fails($$select public.doc_patch((select v::uuid from ids where k='A'), 'items', 'p1', '{"price":0.01}')$$, 'portal: an approved customer cannot change items');
+select t.fails($$insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'x', '{}' from ids where k = 'A'$$, 'portal: an approved customer cannot write company data');
+select t.fails($$select public.portal_set((select v::uuid from ids where k='A'), 'cara-shop')$$, 'portal: an approved customer cannot change the portal');
+select t.fails($$select public.portal_account_set((select v::uuid from ids where k='A'), '00000000-0000-0000-0000-0000000000c2', 'approved')$$, 'portal: an approved customer cannot approve others');
+select t.fails($$select public.portal_order_set((select v::uuid from ids where k='A'), (select id from public.portal_my_orders('acme-shop') limit 1), 'new')$$, 'portal: an approved customer cannot change an order''s status');
+select t.fails($$select public.create_invite((select v::uuid from ids where k='A'), 'staff')$$, 'portal: an approved customer cannot invite themselves in');
+select t.fails($$select public.create_company('Cara Stockroom')$$, 'portal: a portal customer cannot make their own Stockroom company');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select public.portal_account_set((select v::uuid from ids where k='A'), '00000000-0000-0000-0000-0000000000c2', 'approved');
+select t.as_user('00000000-0000-0000-0000-0000000000c2', 'dan@shop.com');
+create temp table po2(id uuid); grant select, insert on po2 to authenticated;
+insert into po2 select public.portal_place_order('acme-shop', '[{"id":"p1","qty":2}]', 'Dan private note');
+select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
+select t.ok(t.count($$select * from public.portal_my_orders('acme-shop') where note = 'Dan private note'$$) = 0, 'portal: a customer cannot see another customer''s orders');
+select t.fails($$select public.portal_cancel('acme-shop', (select id from po2))$$, 'portal: a customer cannot cancel another customer''s order');
+reset role;
+insert into auth.users values ('00000000-0000-0000-0000-0000000000d1', 'newbiz@shop.com');
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-0000000000d1', 'newbiz@shop.com');
+select t.works($$select public.create_company('New Biz')$$, 'someone who never used a portal can still create a company');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.works($$select public.create_company('Acme Two')$$, 'a company member can still create another company');
+select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select public.portal_account_set((select v::uuid from ids where k='A'), '00000000-0000-0000-0000-0000000000c1', 'blocked');
 select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');

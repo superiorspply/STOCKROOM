@@ -250,16 +250,55 @@ async function edgeFunction(name){
   Object.assign(process.env, {SUPABASE_URL:'http://localhost:' + API_PORT, SUPABASE_ANON_KEY:ANON_KEY,
     ANTHROPIC_API_KEY:'test-key', ANTHROPIC_BASE_URL:'http://localhost:' + API_PORT + '/mock-anthropic', SUPABASE_SERVICE_ROLE_KEY:SERVICE_KEY,
     TIKTOK_APP_KEY:TT.key, TIKTOK_APP_SECRET:TT.secret, TIKTOK_AUTH_URL:'http://localhost:' + API_PORT + '/mock-tiktok/authorize?service_id=42',
-    TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth'});
+    TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth',
+    STRIPE_PAY_API_BASE:'http://localhost:' + API_PORT + '/mock-stripe-pay', SITE_URL:'http://localhost:' + SITE_PORT + '/'});
   let handler = null;
   globalThis.Deno = {serve: h => { handler = h; }, env: {get: k => process.env[k]}};
   await import(file + '?t=' + Date.now());
   return (fnHandlers[name] = handler);
 }
+/* ---------- a stand-in Stripe for invoice card payments (supabase/functions/pay) ---------- */
+// Any key starting sk_test_good is accepted. Opening a Checkout page's URL "pays" at once: the session is marked paid,
+// the signed checkout.session.completed webhook goes to the endpoint the function registered, and the browser goes
+// back to success_url. POST /mock-stripe-pay/late {on} holds the webhooks back (so pay.html records the payment);
+// GET /mock-stripe-pay/calls lists the API requests.
+const SP = {calls:[], hooks:{}, sessions:{}, n:0, late:false};
+async function mockStripePay(req, res, url){
+  const p = url.pathname.replace('/mock-stripe-pay', '');
+  if (p === '/calls') return send(res, 200, {calls:SP.calls, hooks:Object.values(SP.hooks), sessions:Object.values(SP.sessions)});
+  if (p === '/late'){ SP.late = !!JSON.parse((await readBody(req)).toString() || '{}').on; return send(res, 200, {ok:true}); }
+  if (p === '/checkout'){
+    const ses = SP.sessions[url.searchParams.get('s')]; if (!ses) return send(res, 404, 'no session');
+    Object.assign(ses, {status:'complete', payment_status:'paid', payment_intent:'pi_' + (++SP.n)});
+    if (!SP.late) for (const hk of Object.values(SP.hooks)) if (hk.key === ses.key && !hk.deleted){
+      const raw = JSON.stringify({id:'evt_' + (++SP.n), type:'checkout.session.completed', data:{object:ses.obj()}}), t = Math.floor(Date.now() / 1000);
+      const sig = crypto.createHmac('sha256', hk.secret).update(t + '.' + raw).digest('hex');
+      await fetch(hk.url, {method:'POST', headers:{'stripe-signature':`t=${t},v1=${sig}`, 'content-type':'application/json'}, body:raw});
+    }
+    return send(res, 302, '', {location:ses.success_url.replace('{CHECKOUT_SESSION_ID}', ses.id)});
+  }
+  const key = String(req.headers.authorization || '').replace(/^Bearer /, '');
+  if (!/^sk_test_good/.test(key)) return send(res, 401, {error:{message:'Invalid API Key provided'}});
+  const params = Object.fromEntries(new URLSearchParams(req.method === 'POST' ? (await readBody(req)).toString() : url.search.slice(1)));
+  SP.calls.push({method:req.method, path:p, params});
+  if (p === '/v1/account') return send(res, 200, {id:'acct_mock', settings:{dashboard:{display_name:'Mock Shop Payments'}}});
+  if (p === '/v1/webhook_endpoints' && req.method === 'POST'){ const id = 'we_' + (++SP.n); SP.hooks[id] = {id, key, url:params.url, secret:'whsec_' + crypto.randomBytes(8).toString('hex'), events:Object.keys(params).filter(k => k.startsWith('enabled_events')).map(k => params[k])}; return send(res, 200, SP.hooks[id]); }
+  if (p.startsWith('/v1/webhook_endpoints/') && req.method === 'DELETE'){ const hk = SP.hooks[p.split('/').pop()]; if (hk) hk.deleted = true; return send(res, 200, {deleted:true}); }
+  if (p === '/v1/checkout/sessions' && req.method === 'POST'){
+    const id = 'cs_test_' + (++SP.n);
+    const ses = SP.sessions[id] = {id, key, status:'open', payment_status:'unpaid', payment_intent:null, success_url:params.success_url, amount_total:+params['line_items[0][price_data][unit_amount]'], name:params['line_items[0][price_data][product_data][name]'], metadata:{company_id:params['metadata[company_id]'], invoice:params['metadata[invoice]']},
+      url:'http://localhost:' + API_PORT + '/mock-stripe-pay/checkout?s=' + id};
+    ses.obj = () => ({id:ses.id, object:'checkout.session', status:ses.status, payment_status:ses.payment_status, payment_intent:ses.payment_intent, amount_total:ses.amount_total, metadata:ses.metadata, url:ses.url});
+    return send(res, 200, ses.obj());
+  }
+  if (p.startsWith('/v1/checkout/sessions/')){ const ses = SP.sessions[p.split('/').pop()]; return ses ? send(res, 200, ses.obj()) : send(res, 404, {error:{message:'No such session'}}); }
+  send(res, 404, {error:{message:'not mocked: ' + p}});
+}
+
 async function functions(req, res, url){
   const handler = await edgeFunction(url.pathname.split('/')[3]);
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req);
-  const r = await handler(new Request('http://localhost' + url.pathname, {method:req.method, headers:req.headers, body}));
+  const r = await handler(new Request("http://localhost" + url.pathname + url.search, {method:req.method, headers:req.headers, body}));
   res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer()));
 }
 async function mockClaude(req, res, url){
@@ -404,6 +443,7 @@ const api = http.createServer(async (req, res) => {
     if (url.pathname === '/mock-tiktok/add-order'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); if (b.reset){ TT.orders.splice(150); TT.orders.forEach(o => { o.status = 'AWAITING_SHIPMENT'; o.update_time = o.create_time; }); mockSeed(); return send(res, 200, {ok:true}); }
       if (b.ship || b.deliver){ const o = TT.orders.find(x => x.id === (b.ship || b.deliver)); if (o){ o.status = b.ship ? 'IN_TRANSIT' : 'DELIVERED'; o.update_time = Math.floor(Date.now() / 1000); } return send(res, 200, {ok:!!o}); } TT.orders.push(mockOrder(5000 + TT.orders.length, Math.floor(Date.now() / 1000), b.name || 'Squishy Butter', b.price || 12)); return send(res, 200, {ok:true}); }
     if (url.pathname.startsWith('/mock-tiktok')) return await mockTikTok(req, res, url);
+    if (url.pathname.startsWith('/mock-stripe-pay')) return await mockStripePay(req, res, url);
     send(res, 404, {message:'not found'});
   } catch(e){ console.error(e); send(res, 500, {message:String(e.message || e)}); }
 });

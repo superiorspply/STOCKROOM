@@ -277,6 +277,31 @@ const runtime = {
       }
     };
   },
+  // Card payments through the company's own Stripe account (supabase/functions/pay). Invoices carry a payToken;
+  // link(token) is the public pay page for it.
+  payments(){
+    const call = async body => {
+      const {data, error} = await sb.functions.invoke('pay', {body:Object.assign({company_id:S.company.id}, body)});
+      if (error){
+        let msg = '';
+        try { msg = (await error.context.json()).error; } catch(e){}
+        throw new Error(msg || (/Failed to send|fetch/i.test(error.message) ? 'Card payments are not set up yet, or you are offline.' : error.message));
+      }
+      return data;
+    };
+    return {
+      async status(){
+        const {data, error} = await sb.rpc('pay_status', {cid:S.company.id});
+        if (error) return {connected:false, ready:false};
+        const r = data && data[0];
+        return r ? {connected:true, ready:true, account:r.account_name || '', live:!!r.livemode} : {connected:false, ready:true};
+      },
+      connect: key => call({action:'connect', key}),
+      disconnect: () => call({action:'disconnect'}),
+      newToken(){ const b = crypto.getRandomValues(new Uint8Array(24)); return 'p' + Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); },
+      link: token => new URL('pay.html?t=' + encodeURIComponent(token), location.href.split(/[?#]/)[0]).href
+    };
+  },
   tiktok(){
     const call = async body => {
       const {data, error} = await sb.functions.invoke('tiktok', {body:Object.assign({company_id:S.company.id}, body)});

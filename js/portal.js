@@ -335,7 +335,17 @@ async function drawOrders(){
   if (S.tab !== 'orders') return;
   if (error){ screen(h('p', {class:'empty'}, errText(error))); return; }
   S.orders = data || [];
-  screen(h('h2', {style:'margin:20px 0 12px'}, 'My orders'),
+  // Invoices still owed that can be paid by card (when the seller takes card payments).
+  const pay = await sb.rpc('portal_my_payments', {key:KEY});
+  if (S.tab !== 'orders') return;
+  const owed = !pay.error && pay.data || [];
+  const payUrl = t => new URL('pay.html?t=' + encodeURIComponent(t), location.href.split(/[?#]/)[0]).href;
+  screen(owed.length ? h('div', {class:'order', style:'margin-top:20px'},
+      h('div', {class:'hd'}, h('b', {}, 'To pay'), h('span', {class:'badge b-new'}, money(owed.reduce((a, v) => a + Number(v.due || 0), 0)) + ' owed')),
+      owed.map(v => h('div', {class:'meta', style:'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px'},
+        h('span', {}, 'Invoice ' + v.invoice_no + ' · ' + money(v.due) + (Number(v.due) < Number(v.total) - 0.004 ? ' of ' + money(v.total) : '')),
+        h('a', {class:'btn sm primary', href:payUrl(v.pay_token), style:'text-decoration:none'}, 'Pay by card')))) : null,
+    h('h2', {style:'margin:20px 0 12px'}, 'My orders'),
     S.orders.length ? S.orders.map(o => {
       const [label, cls] = STATUS[o.status] || [o.status, 'b-cancelled'];
       return h('div', {class:'order'},

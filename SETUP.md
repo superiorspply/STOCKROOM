@@ -216,6 +216,18 @@ The mentorship website (the `mentorship/` folder) sends each application into St
    3. In the project's **Settings → Domains**, add your domain and follow the DNS steps Vercel shows.
 4. **Optional:** in [`mentorship/config.js`](mentorship/config.js), add your booking link (Calendly or Cal.com) so applicants can book their call straight away, and your TikTok Pixel, Meta Pixel or Google Analytics IDs to track ads.
 
+## Card payments (Stripe)
+
+Customers can pay invoices by card (and Apple Pay or Google Pay) through your own Stripe account. Every unpaid invoice gets a **Pay now** button on its PDF and web page and a link in the payment reminder text, and approved order-portal customers see a **Pay by card** button for what they owe. The link opens a page on stockroominc.com (`pay.html`) that sends them to Stripe's checkout. When they pay, Stripe tells Stockroom and the payment is recorded on the invoice as **Card (Stripe)**. If the invoice carries an earlier balance, the oldest invoice is paid first.
+
+**Setup (once):**
+
+1. **Run the database update:** [`supabase/migrations/20261207200000_card_payments.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261207200000_card_payments.sql) in the Supabase **SQL Editor**.
+2. **Deploy the function:** in Supabase, go to **Edge Functions → Deploy a new function → Via Editor**, name it `pay`, paste [`supabase/functions/pay/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/pay/index.ts) and deploy. Then open its **Details** and turn **Verify JWT** off: customers and Stripe have no Stockroom sign-in, and the function checks everything itself. No secrets are needed.
+3. **Connect Stripe in Stockroom:** open any invoice, then **Your business details on invoices → Take card payments with Stripe**. Paste your Stripe **secret key** (dashboard.stripe.com → **Developers → API keys**, starts with `sk_live_`). Stockroom checks it, sets up Stripe's webhook by itself and keeps the key on the server only. **Turn off card payments** on the same screen removes both.
+
+Stripe takes its usual fee (in the US, 2.9% + 30¢ a card payment) and pays out to your bank on its schedule. A payment link pasted on an invoice still wins over the card link for that invoice.
+
 ## The domain (stockroominc.com)
 
 These steps are already done. They're here in case the domain ever needs setting up again.

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pay invoice</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icons/favicon-32.png">
+<style>
+:root{color-scheme:dark;--bg:#09090b;--surface:#131316;--surface2:#1c1c21;--ink:#f6f6f8;--muted:#9a9aa6;--line:#27272e;--accent:#e5192b;--accent-hi:#ff3b4a;--ok:#3ddc97;--bad:#ff6b6b}
+*{box-sizing:border-box}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);font:16px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-text-size-adjust:100%;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:100%;max-width:420px;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:26px 22px}
+.co{color:var(--muted);font-size:14px;margin:0 0 4px}
+h1{margin:0 0 18px;font-size:24px;letter-spacing:-.01em}
+.amt{font-size:40px;font-weight:700;letter-spacing:-.02em;margin:0}
+.lbl{color:var(--muted);font-size:13px;margin:2px 0 18px}
+.lines{border-top:1px solid var(--line);margin:0 0 18px;padding:10px 0 0;font-size:14px;color:var(--muted)}
+.lines div{display:flex;justify-content:space-between;padding:3px 0}
+.btn{display:flex;width:100%;align-items:center;justify-content:center;border:0;border-radius:14px;padding:14px 16px;font:inherit;font-weight:700;font-size:17px;cursor:pointer;background:var(--accent);color:#fff;min-height:52px}
+.btn:hover{background:var(--accent-hi)} .btn:disabled{opacity:.6;cursor:default}
+.msg{margin:14px 0 0;font-size:14px;color:var(--muted)} .msg.bad{color:var(--bad)}
+.done{color:var(--ok);font-size:20px;font-weight:700;margin:0 0 6px}
+.fine{color:var(--muted);font-size:12px;margin:16px 0 0;text-align:center}
+</style>
+</head>
+<body>
+<main class="card" id="app" aria-live="polite"><p class="msg">Loading your invoice…</p></main>
+<script src="config.js"></script>
+<script>
+(function(){
+  const app = document.getElementById('app');
+  const q = new URLSearchParams(location.search), token = q.get('t') || '', session = q.get('s') || '';
+  const cfg = window.STOCKROOM_CONFIG || {};
+  const money = n => '$' + (Math.round((+n || 0) * 100) / 100).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) if (k === 'class') e.className = v; else if (k === 'onclick') e.onclick = v; else e.setAttribute(k, v); for (const c of kids) if (c != null) e.append(c); return e; };
+  async function call(body){
+    const r = await fetch(cfg.supabaseUrl.replace(/\/$/, '') + '/functions/v1/pay', {method:'POST',
+      headers:{'Content-Type':'application/json', apikey:cfg.supabaseAnonKey, Authorization:'Bearer ' + cfg.supabaseAnonKey}, body:JSON.stringify(body)});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.');
+    return j;
+  }
+  function show(...kids){ app.replaceChildren(...kids); }
+  function head(d){ return [el('p', {class:'co'}, d.company || ''), el('h1', {}, 'Invoice ' + (d.invoice || ''))]; }
+  async function pay(btn, msg){
+    btn.disabled = true; btn.textContent = 'Opening secure checkout…'; msg.textContent = ''; msg.className = 'msg';
+    try {
+      const r = await call({action:'checkout', token});
+      if (r.url) return location.assign(r.url);
+      if (r.paid) return render(r);
+      throw new Error('Could not open checkout.');
+    } catch(e){ btn.disabled = false; btn.textContent = 'Try again'; msg.className = 'msg bad'; msg.textContent = e.message; }
+  }
+  function render(d){
+    if (d.just_paid && d.due <= 0.004) return show(...head(d), el('p', {class:'done'}, 'Payment received. Thank you!'), el('p', {class:'msg'}, 'Your receipt is on its way to your email. You can close this page.'));
+    if (d.processing) return show(...head(d), el('p', {class:'done'}, 'Payment is processing.'), el('p', {class:'msg'}, 'Bank payments can take a few days to clear. The invoice is marked paid as soon as it does.'));
+    if (d.due <= 0.004) return show(...head(d), el('p', {class:'done'}, 'This invoice is paid.'), el('p', {class:'msg'}, 'Nothing is owed. Thank you!'));
+    if (!d.connected) return show(...head(d), el('p', {class:'amt'}, money(d.due)), el('p', {class:'lbl'}, 'Balance due'), el('p', {class:'msg'}, 'Card payment is not available for this invoice right now. Please contact ' + (d.company || 'the seller') + '.'));
+    const msg = el('p', {class:'msg'}), btn = el('button', {class:'btn', type:'button'}, 'Pay ' + money(d.due) + ' by card');
+    btn.onclick = () => pay(btn, msg);
+    const lines = (d.covers || []).length > 1 ? el('div', {class:'lines'}, ...d.covers.map(c => el('div', {}, el('span', {}, c.invoice === d.invoice ? 'This invoice ' + c.invoice : 'Earlier balance ' + c.invoice), el('span', {}, money(c.amount))))) : null;
+    show(...head(d), el('p', {class:'amt'}, money(d.due)), el('p', {class:'lbl'}, (d.covers || []).length > 1 ? 'Total owed' : 'Balance due' + (d.customer ? ' · ' + d.customer : '')), lines, btn, msg,
+      el('p', {class:'fine'}, 'Payments are processed securely by Stripe. Your card details never reach ' + (d.company || 'us') + '.'));
+  }
+  if (!token) return show(el('p', {class:'msg bad'}, 'This payment link is missing part of its address. Please use the full link you were sent.'));
+  call({action:'info', token, session}).then(render, e => show(el('p', {class:'msg bad'}, e.message)));
+})();
+</script>
+</body>
+</html>

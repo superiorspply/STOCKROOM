@@ -542,6 +542,57 @@ select public.portal_account_set((select v::uuid from ids where k='A'), '0000000
 select public.portal_set((select v::uuid from ids where k='A'), 'acme-shop', false);
 select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
 select t.fails($$select public.portal_catalog('acme-shop')$$, 'portal: a switched-off portal shows nothing');
+-- ---------- card payments (Stripe) ----------
+reset role;
+grant usage on schema t to service_role; grant insert, select on t.results to service_role; grant usage on sequence t.results_n_seq to service_role; grant execute on all functions in schema t to service_role; grant select on ids to service_role;
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select public.portal_set((select v::uuid from ids where k='A'), 'acme-shop', true);
+select t.ok(t.count($$select * from public.pay_status((select v::uuid from ids where k='A'))$$) = 0, 'pay: not connected yet');
+select t.fails('select * from public.pay_accounts', 'pay: the owner cannot read the Stripe key table');
+select t.fails('select * from public.pay_checkouts', 'pay: the owner cannot read checkouts');
+select t.fails($$select * from public.pay_lookup('tok_aaaaaaaaaaaaaaaaaaaaaaaaaaaa')$$, 'pay: members cannot look up payment links directly');
+select t.fails($$select public.pay_apply('cs_x', 'pi_x', 1)$$, 'pay: members cannot record card payments themselves');
+select t.fails($$select * from public.pay_invoices((select v::uuid from ids where k='B'))$$, 'pay: members cannot list balances directly');
+-- Two invoices for customer cust-1: INV-P0 ($10, $4 paid) and INV-P1 ($30 + $20 + $5 shipping, carrying the earlier balance).
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'customers', 'cust-1', '{"name":"Cara Shop"}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'sp0', '{"invoiceNo":"INV-P0","customerId":"cust-1","total":10,"at":"2026-11-01T10:00:00.000Z"}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-P0', '{"payments":[{"method":"Cash","amount":4,"at":"2026-11-02T10:00:00.000Z"}]}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'sp1', '{"invoiceNo":"INV-P1","customerId":"cust-1","total":30,"at":"2026-12-01T10:00:00.000Z"}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'sp2', '{"invoiceNo":"INV-P1","customerId":"cust-1","total":20,"at":"2026-12-01T10:00:01.000Z"}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-P1', '{"shipping":"5","carry":true,"payToken":"tok_pay_test_0123456789abcdef"}' from ids where k = 'A';
+select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
+select t.ok(t.count($$select * from public.portal_my_payments('acme-shop')$$) = 0, 'pay: the portal lists nothing while Stripe is not connected');
+reset role;
+insert into public.pay_accounts(company_id, secret_key, account_name) select v::uuid, 'sk_test_x', 'Acme Payments' from ids where k = 'A';
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok((select connected and account_name = 'Acme Payments' from public.pay_status((select v::uuid from ids where k='A'))), 'pay: members see that card payments are on');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select * from public.pay_status((select v::uuid from ids where k='A'))$$, 'pay: another company cannot see A''s Stripe status');
+select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
+select t.ok((select count(*) = 1 and min(invoice_no) = 'INV-P1' and min(due) = 55 and min(pay_token) = 'tok_pay_test_0123456789abcdef' from public.portal_my_payments('acme-shop')), 'pay: a portal customer sees their own invoice with a payment link');
+select t.as_user('00000000-0000-0000-0000-0000000000c2', 'dan@shop.com');
+select t.ok(t.count($$select * from public.portal_my_payments('acme-shop')$$) = 0, 'pay: another portal customer sees none of them');
+reset role;
+set role anon;
+select t.fails($$select * from public.pay_lookup('tok_pay_test_0123456789abcdef')$$, 'pay: anonymous visitors cannot look up links in the database');
+reset role;
+set role service_role;
+select t.ok((select due = 61 and company_name = 'Acme Co' and customer_name = 'Cara Shop' and connected and invoice_key = 'INV-P1'
+  and plan->0->>'key' = 'INV-P0' and (plan->0->>'amount')::numeric = 6 and plan->1->>'key' = 'INV-P1' and (plan->1->>'amount')::numeric = 55
+  from public.pay_lookup('tok_pay_test_0123456789abcdef')), 'pay: a link pays the earlier balance first, then the invoice');
+select t.ok(t.count($$select * from public.pay_lookup('tok_wrong_0123456789abcdefgh')$$) = 0 and t.count($$select * from public.pay_lookup('short')$$) = 0, 'pay: unknown or malformed tokens find nothing');
+insert into public.pay_checkouts(session_id, company_id, invoice_key, plan, amount)
+  select 'cs_test_1', company_id, invoice_key, plan, due from public.pay_lookup('tok_pay_test_0123456789abcdef');
+select t.ok(public.pay_apply('cs_test_1', 'pi_1', 61) = 2, 'pay: a paid checkout is recorded on both invoices');
+select t.ok(public.pay_apply('cs_test_1', 'pi_1', 61) = 0, 'pay: the same checkout is never recorded twice');
+select t.ok((select bool_and(balance = 0) from public.pay_invoices((select v::uuid from ids where k='A')) where key in ('INV-P0','INV-P1')), 'pay: both invoices are paid in full');
+reset role;
+select t.ok((select (data->>'paid')::boolean and jsonb_array_length(data->'payments') = 2 and data->'payments'->1->>'method' = 'Card (Stripe)' and (data->'payments'->1->>'amount')::numeric = 6
+  from public.docs where id = 'INV-P0'), 'pay: the earlier invoice keeps its cash payment and gets the card payment');
+select t.ok((select data->>'payToken' = 'tok_pay_test_0123456789abcdef' and data->>'shipping' = '5' and (data->'payments'->0->>'amount')::numeric = 55 from public.docs where id = 'INV-P1'), 'pay: the invoice keeps its other fields');
+select t.ok((select due = 0 from public.pay_lookup('tok_pay_test_0123456789abcdef')), 'pay: nothing is owed after paying');
 reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

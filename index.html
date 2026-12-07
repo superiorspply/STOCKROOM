@@ -248,8 +248,6 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
   .hcol{display:contents}
 }
 .tabs button[hidden]{display:none}
-.tl-short{display:none}
-@media (max-width:999px){.tabs .tl-long{display:none}.tabs .tl-short{display:inline}}
 @media (max-width:420px){.tabs{gap:1px;padding:5px 4px}.tabs button{font-size:10px;letter-spacing:-.2px}}
 .szchip.tp{background:var(--accent-soft);border-color:rgba(229,25,43,.35);color:var(--accent-text)}
 .psum .stat{padding:10px}.psum .stat b{font-size:16px;white-space:nowrap}
@@ -603,7 +601,7 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
   <button role="tab" data-tab="customers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .7 3.5 2.5 3.5 5.7"/></svg>Customers</button>
   <button role="tab" data-tab="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>Orders</button>
   <button role="tab" data-tab="sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2Z"/><path d="M9 8h6M9 12h6"/></svg>Sales</button>
-  <button role="tab" data-tab="purchases" aria-label="Purchasing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H7"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg><span class="tl-long">Purchasing</span><span class="tl-short">Buying</span></button>
+  <button role="tab" data-tab="purchases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H7"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>Buying</button>
   <button role="tab" data-tab="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
 </nav>
 <div id="modalRoot"></div>
@@ -4366,7 +4364,7 @@ function openInvoiceReview(inv, source){
   // Also keep a record of the buy in Purchasing (owners and admins).
   const keepPo = h('input',{type:'checkbox'}); keepPo.checked = !!state.isAdmin;
   const poVendor = h('input',{type:'text',value:String(inv.supplier||''),placeholder:'Supplier name',autocomplete:'off','aria-label':'Supplier'});
-  const poBox = state.isAdmin ? h('div',{class:'bkp',style:'margin:0 0 12px'}, h('label',{class:'chk',style:'margin:0 0 8px'}, keepPo, h('span',{}, ' Also save this as a purchase in Purchasing')), field('Supplier', poVendor)) : null;
+  const poBox = state.isAdmin ? h('div',{class:'bkp',style:'margin:0 0 12px'}, h('label',{class:'chk',style:'margin:0 0 8px'}, keepPo, h('span',{}, ' Also save this as a purchase in Buying')), field('Supplier', poVendor)) : null;
   keepPo.addEventListener('change', ()=>{ poVendor.disabled = !keepPo.checked; });
   const bought = []; let poId = null;
   const redrawSum = ()=>{
@@ -4437,7 +4435,7 @@ function openInvoiceReview(inv, source){
       } else if (await write(()=>state.db.doc('purchases/'+poId).update(data))) poUpsert(poId, data);
     }
     go.textContent = 'Add to inventory';
-    if (done===on.length){ closeSheet(); toast('Added '+done+' line'+(done>1?'s':'')+' to inventory'+(poId ? ' and saved it in Purchasing' : '')); state.tab = 'inventory'; renderTab(); }
+    if (done===on.length){ closeSheet(); toast('Added '+done+' line'+(done>1?'s':'')+' to inventory'+(poId ? ' and saved it in Buying' : '')); state.tab = 'inventory'; renderTab(); }
     else { draw(); go.disabled = false; }
   });
   draw();
@@ -4479,7 +4477,7 @@ function renderPurchasing(){
   const bnd = rangeBounds(r), inRange = all.filter(p=>inBounds(poDay(p)+'T12:00', bnd));
   const unpaid = all.filter(p=>!p.paid), waiting = all.filter(p=>!p.received);
   host.append(h('div',{class:'billtop'},
-    h('div',{}, h('b',{}, 'Purchasing'), h('span',{}, 'What you buy from your suppliers. Receive a purchase to add it to your inventory.')),
+    h('div',{}, h('b',{}, 'Buying'), h('span',{}, 'What you buy from your suppliers. Receive a purchase to add it to your inventory.')),
     h('button',{class:'btn primary',type:'button',style:'white-space:nowrap',onclick:()=>openPurchaseForm()}, '+ New purchase')));
   if (!all.length){
     host.append(h('div',{class:'row wide billempty'}, h('b',{}, 'No purchases yet'),

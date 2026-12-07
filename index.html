@@ -4783,7 +4783,7 @@ function renderSales(){
   for (const x of list){ const k = invKey(x); const o = orders.get(k) || {key:k, at:'', name:'', lines:[], total:0, units:0, cost:0}; if (String(x.at)>o.at) o.at = String(x.at); if (!o.name && x.customerName) o.name = x.customerName; o.lines.push(x); o.total += x.total||0; o.units += x.qty||0; o.cost += (x.unitCost||0)*(x.qty||0); orders.set(k,o); }
   const rows = [...orders.values()].sort((a,b)=>b.at.localeCompare(a.at));
   const open = state.openOrders || (state.openOrders = new Set());
-  host.append(h('div',{class:'panel'}, rows.slice(0,limit).map(o=>{
+  host.append(h('div',{class:'panel one'}, rows.slice(0,limit).map(o=>{
     const isOpen = open.has(o.key);
     return h('div',{class:'row ordcard'},
       h('button',{class:'ordhead',type:'button','aria-expanded':String(isOpen),onclick:()=>{ if (open.has(o.key)) open.delete(o.key); else open.add(o.key); renderList(); }},

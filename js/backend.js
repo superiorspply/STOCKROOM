@@ -497,10 +497,10 @@ const css = `
 #gate p{color:var(--muted,#9a9aa6);margin:0 0 18px;font-size:14.5px}
 #gate .gcard{background:var(--surface,#131316);border:1px solid var(--line,#27272e);border-radius:22px;padding:20px}
 #gate .gtabs{display:flex;gap:4px;background:var(--surface2,#1c1c21);border-radius:14px;padding:4px;margin-bottom:16px}
-#gate .gtabs button{flex:1;border:0;background:none;border-radius:11px;padding:9px;font-weight:600;color:var(--muted,#9a9aa6);cursor:pointer}
+#gate .gtabs button{flex:1;border:0;background:none;border-radius:11px;padding:9px;font-weight:500;color:var(--muted,#9a9aa6);cursor:pointer}
 #gate .gtabs button[aria-selected="true"]{background:var(--accent,#e5192b);color:#fff}
 #gate .btn{width:100%;padding:13px;font-size:15px}
-#gate .glink{background:none;border:0;color:var(--accent-text,#ff5a64);font-weight:600;cursor:pointer;padding:10px 0 0;font-size:14px}
+#gate .glink{background:none;border:0;color:var(--accent-text,#ff5a64);font-weight:500;cursor:pointer;padding:10px 0 0;font-size:14px}
 #gate .gmsg{font-size:14px;margin:0 0 12px;min-height:0}
 #gate .gmsg.bad{color:var(--bad,#ff6b6b)} #gate .gmsg.good{color:var(--ok,#3ddc97)}
 #gate .gco{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--surface2,#1c1c21);border:1px solid var(--line,#27272e);border-radius:16px;padding:12px;margin-bottom:8px;cursor:pointer;color:inherit}
@@ -515,16 +515,16 @@ const css = `
 .top h1 .b1{overflow:hidden;text-overflow:ellipsis}
 #acctBtn{display:inline-grid;place-items:center;width:34px;height:34px;padding:0;border-radius:50%}
 #acctBtn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
-.acct .sec{margin:18px 0 6px;font-weight:700;font-size:15px}
+.acct .sec{margin:18px 0 6px;font-weight:500;font-size:15px}
 .acct .linkbox{display:flex;gap:6px;margin:8px 0}
 .acct .linkbox input{flex:1;min-width:0;padding:10px;border:1px solid var(--line);border-radius:12px;background:#0b0b0d;font-size:13px}
 .acct .logo-row{display:flex;align-items:center;gap:12px;margin:6px 0 12px}
 .acct .logo-row img{width:56px;height:56px;border-radius:14px;object-fit:cover;background:#000}
-#supportBar{position:sticky;top:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:10px;background:var(--accent,#e5192b);color:#fff;font-size:13px;font-weight:600;padding:calc(6px + env(safe-area-inset-top,0px)) 12px 6px}
-#supportBar button{background:rgba(0,0,0,.28);color:#fff;border:0;border-radius:999px;padding:4px 12px;font-weight:600;font-size:12.5px;cursor:pointer}
+#supportBar{position:sticky;top:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:10px;background:var(--accent,#e5192b);color:#fff;font-size:13px;font-weight:500;padding:calc(6px + env(safe-area-inset-top,0px)) 12px 6px}
+#supportBar button{background:rgba(0,0,0,.28);color:#fff;border:0;border-radius:999px;padding:4px 12px;font-weight:500;font-size:12.5px;cursor:pointer}
 #supportFrame{position:fixed;inset:0;border:3px solid var(--accent,#e5192b);pointer-events:none;z-index:70}
 #gate .gsearch{width:100%;padding:11px 13px;border:1px solid var(--line,#27272e);border-radius:14px;background:#0b0b0d;color:inherit;font-size:16px;margin:0 0 10px}
-#gate .gsec{font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#9a9aa6);margin:16px 0 8px}
+#gate .gsec{font-size:12.5px;font-weight:500;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#9a9aa6);margin:16px 0 8px}
 `;
 document.head.append(h('style', {}, css));
 

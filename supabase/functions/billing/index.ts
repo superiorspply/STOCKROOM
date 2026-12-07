@@ -1,4 +1,4 @@
-// Stockroom billing: other businesses pay $100/month through Stripe, with a 7-day free trial (one per company).
+// Stockroom billing: other businesses pay $100/month through Stripe from the day they sign up (no free trial by default).
 // The app calls this with {action, company_id}:
 //   checkout  (owner/admin) -> {url} of a Stripe Checkout page, or {already:true} when the company is already paid up
 //   portal    (owner/admin) -> {url} of Stripe's billing page (change card, cancel, invoices)
@@ -8,7 +8,7 @@
 // Deploy: Supabase dashboard -> Edge Functions -> deploy "billing" with this file (see SETUP.md), Verify JWT off
 // (Stripe's webhooks carry no Supabase login; app calls are checked here through my_role).
 // Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Optional: STRIPE_PRICE_ID (else $100/month is made inline),
-// SITE_URL (default https://stockroominc.com/), TRIAL_DAYS (default 7). SUPABASE_URL, SUPABASE_ANON_KEY and
+// SITE_URL (default https://stockroominc.com/), TRIAL_DAYS (default 0: no trial; one trial per company if set). SUPABASE_URL, SUPABASE_ANON_KEY and
 // SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
 
 const CORS = {
@@ -176,7 +176,7 @@ async function checkout(req: Request, cid: string) {
     await saveBilling(cid, { stripe_customer: customer });
   }
   const priceId = env("STRIPE_PRICE_ID");
-  const days = Math.max(0, parseInt(env("TRIAL_DAYS", "7"), 10) || 0);
+  const days = Math.max(0, parseInt(env("TRIAL_DAYS", "0"), 10) || 0);
   const s = await stripe("POST", "/v1/checkout/sessions", {
     mode: "subscription",
     customer,

@@ -232,7 +232,7 @@ Anyone can open the site, create an account and set up their own company. Each c
 
 ### Charging other businesses ($100/month)
 
-New companies pay **$100 a month** through Stripe, starting with a **7-day free trial** (card up front, one trial per company). Until a company has started its trial or paid, its owner sees a paywall instead of the app, and the database itself won't let anyone read or save that company's inventory, customers or sales. A failed payment gets a week of grace with a warning bar; after that, or once cancelled, the company is locked again until it subscribes. Its data is kept.
+New companies pay **$100 a month** through Stripe, paid when they sign up (no free trial). Until a company has paid, its owner sees a paywall instead of the app, and the database itself won't let anyone read or save that company's inventory, customers or sales. A failed payment gets a week of grace with a warning bar; after that, or once cancelled, the company is locked again until it subscribes. Its data is kept.
 
 - **Your own companies stay free.** Every company that already exists when you run the update below is marked free, SuperiorSpply included.
 - **Making a company free by hand:** as support, open the company and go to the person icon → **Support tools** → tick **Free (no billing)** → **Save**. Untick it to make them pay.
@@ -254,10 +254,10 @@ Do these in order. Until steps 1–4 are done, new sign-ups will see the paywall
    2. Go to **Developers → Webhooks → Add endpoint**. The endpoint URL is `https://<your project>.supabase.co/functions/v1/billing` (the function's URL in Supabase). Choose these events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`. Save it, then copy its **Signing secret** (`whsec_…`).
    3. In Supabase, go to **Edge Functions → Secrets** and add `STRIPE_SECRET_KEY` (the secret key) and `STRIPE_WEBHOOK_SECRET` (the signing secret).
 4. **Turn on Stripe's billing page.** In Stripe, go to **Settings → Billing → Customer portal** and click **Save** (the defaults are fine; allow cancelling and updating the card). This is the page **Manage billing** opens.
-5. **Try it.** Sign up on stockroominc.com with a different email and create a test company. Click **Start 7-day free trial** and pay with Stripe's test card `4242 4242 4242 4242` (any future date, any CVC). You should land back in the app.
+5. **Try it.** Sign up on stockroominc.com with a different email and create a test company. Click **Subscribe for $100 a month** and pay with Stripe's test card `4242 4242 4242 4242` (any future date, any CVC). You should land back in the app.
 6. **Go live.** Turn off Test mode in Stripe and repeat step 3 with the live keys (`sk_live_…` and a new live webhook). Replace both secrets in Supabase.
 
-Optional secrets: `STRIPE_PRICE_ID` to use a price you made in Stripe instead of the built-in $100/month (handy for changing the price later), `TRIAL_DAYS` to change the trial length (`0` for none), and `SITE_URL` if Stockroom moves off `https://stockroominc.com/`.
+Optional secrets: `STRIPE_PRICE_ID` to use a price you made in Stripe instead of the built-in $100/month (handy for changing the price later), `TRIAL_DAYS` to offer a free trial of that many days (none by default; one per company), and `SITE_URL` if Stockroom moves off `https://stockroominc.com/`.
 
 To make every new sign-up free again (no paywall), run `update public.billing_config set new_companies_free = true;` in the SQL Editor. Companies made while it's on stay free.
 

@@ -811,12 +811,12 @@ function showPaywall(mb, st){
         location.assign(r.url);
       } catch(e){ say(m, e.message, 'bad'); }
     });
-  }}, st.trial_available ? 'Start 7-day free trial' : 'Subscribe');
+  }}, 'Subscribe for $100 a month');
   gate(h('div', {class:'gcard'},
     h('h2', {}, ended ? 'Your Stockroom subscription has ended' : 'Start using Stockroom'),
     h('p', {}, ended ? mb.company.name + '\u2019s data is safe. Subscribe again to open it.' : 'Run ' + mb.company.name + '\u2019s inventory, orders and sales in one place.'),
     h('div', {class:'gprice'}, '$100', h('small', {}, ' / month')),
-    st.trial_available ? h('p', {class:'hint', style:'margin:0'}, 'Free for 7 days, then $100 a month. Cancel any time before the trial ends and you pay nothing.') : null,
+    h('p', {class:'hint', style:'margin:0'}, 'Billed monthly through Stripe. Cancel any time from Account → Billing.'),
     h('ul', {class:'gperks'},
       h('li', {}, 'Inventory with photos, sizes, barcodes and labels'),
       h('li', {}, 'Customers, invoices, payments and shipping'),

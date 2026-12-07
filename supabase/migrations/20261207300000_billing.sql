@@ -1,4 +1,4 @@
--- Billing: other businesses pay for Stockroom ($100/month through Stripe, with a 7-day free trial).
+-- Billing: other businesses pay for Stockroom ($100/month through Stripe, paid from sign-up; a free trial only if TRIAL_DAYS is set on the function).
 -- A company's inventory, customers, sales and settings (everything in docs) can only be read or changed while it is paid
 -- up: on a trial, active, a week of grace after a failed payment, or "free" (comped). Platform admins (support) always can.
 -- The billing edge function writes this table from Stripe's webhooks; the app only reads it through billing_status().

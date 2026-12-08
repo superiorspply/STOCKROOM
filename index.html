@@ -94,6 +94,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .status{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 10px;white-space:nowrap}
 .status i{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
 .status.live i{background:var(--ok);box-shadow:0 0 8px var(--ok)} .status.off i{background:var(--bad)}
+.topbtns{display:flex;align-items:center;gap:10px}
+/* On phones the company name gets the whole first row; the buttons go on a second row that scrolls sideways. */
+@media (max-width:520px){.top{flex-wrap:wrap;row-gap:8px}.topbtns{order:3;flex:1 0 100%;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}.topbtns::-webkit-scrollbar{display:none}.topbtns .linkbtn{flex:none}}
 .linkbtn{border:1px solid var(--line);border-radius:999px;padding:5px 13px;font-size:13px;font-weight:500;cursor:pointer;background:var(--surface)}
 
 main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
@@ -110,10 +113,11 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .searchrow .btn{white-space:nowrap;padding:13px 15px;border-radius:16px}
 .searchrow select.sortsel{padding:13px 8px;border:1px solid var(--line);border-radius:16px;background:var(--surface);font-size:14px;max-width:118px}
 .sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 12px}
-.stat{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px;min-width:0}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px;min-width:0;container-type:inline-size}
 .stat:first-child{background:linear-gradient(135deg,#e5192b,#8f0c18);border-color:transparent;box-shadow:0 10px 26px rgba(229,25,43,.28)}
 .stat:first-child span{color:rgba(255,255,255,.82)}
-.stat b{display:block;font-family:var(--fh);font-size:23px;font-weight:800;line-height:1.1;letter-spacing:-.02em;overflow-wrap:anywhere}
+/* A number never breaks across lines: it shrinks to fit its tile (--len is its length in characters). */
+.stat b{display:block;font-family:var(--fh);font-size:min(var(--fs,23px),calc(100cqi / (var(--len,6) * .6)));font-weight:800;line-height:1.1;letter-spacing:-.02em;white-space:nowrap}
 .stat span{font-size:12px;color:var(--muted)}
 .chips{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
@@ -253,7 +257,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .tabs button[hidden]{display:none}
 @media (max-width:420px){.tabs{gap:1px;padding:5px 4px}.tabs button{font-size:10px;letter-spacing:-.2px}}
 .szchip.tp{background:var(--accent-soft);border-color:rgba(229,25,43,.35);color:var(--accent-text)}
-.psum .stat{padding:10px}.psum .stat b{font-size:16px;white-space:nowrap}
+.psum .stat{padding:10px}.psum .stat b{--fs:16px}
 .paybox{border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0;background:var(--surface2)}
 .paystat{display:flex;align-items:center;gap:10px;font-size:14px;margin-bottom:6px}
 .payline{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px;padding:7px 0;border-bottom:1px solid var(--line)}
@@ -261,7 +265,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .goalbar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,var(--accent),#ff6b78);min-width:4px}
 .goalbar b{position:absolute;top:-5px;bottom:-5px;width:2px;margin-left:-1px;background:var(--ink);border-radius:2px}
 .goalbig{margin:8px 0 0}.goalbig b{font-family:var(--fh);font-weight:800;font-size:26px;letter-spacing:-.02em}.goalbig span{color:var(--muted);font-size:14px}
-.goalpace{margin:8px 0 10px;font-weight:600;color:var(--ok)}.goalpace.bad{color:var(--bad)}.goalstats{margin:6px 0 10px}.goalstats .stat b{font-size:18px}
+.goalpace{margin:8px 0 10px;font-weight:600;color:var(--ok)}.goalpace.bad{color:var(--bad)}.goalstats{margin:6px 0 10px}.goalstats .stat b{--fs:18px}
 .goalchart svg{width:100%;height:auto;display:block}.ttlinkcard{cursor:pointer}.ttlinkcard:hover{border-color:var(--accent)}
 .carrybox{background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:-4px 0 12px}
 .payline.linkrow{width:100%;background:none;border-left:0;border-right:0;border-top:0;color:inherit;font:inherit;text-align:left;cursor:pointer}.payline.owed{font-size:16px;border-bottom:0}
@@ -324,12 +328,12 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .attl{flex:1;min-width:0;display:flex;flex-direction:column}.attl small{color:var(--muted);font-size:12.5px;margin-top:1px}.attv{font-weight:700;font-size:16px}.attv.warn{color:var(--accent-text)}.attc{color:var(--muted);font-size:22px;line-height:1}
 .hrow2{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:11px 4px;border-bottom:1px solid var(--line)}
 .ttwrap{min-width:0}.ttcard{margin-bottom:10px}.ttcard .hrow2{padding:7px 2px}.ttsub{display:block;margin:0;font-size:12px}
-.tttiles{grid-template-columns:repeat(3,minmax(0,1fr))}.tttiles .stat{padding:10px 12px}.tttiles .stat b{font-size:19px}
+.tttiles{grid-template-columns:repeat(3,minmax(0,1fr))}.tttiles .stat{padding:10px 12px}.tttiles .stat b{--fs:19px}
 .tttabs{margin-bottom:10px}
 .ttlink{width:100%;background:none;border-left:0;border-right:0;border-top:0;color:inherit;font:inherit;text-align:left;cursor:pointer}.ttlink:hover{background:var(--surface2)}
 .ttamt{display:flex;align-items:center;gap:8px}.ttamt i{font-style:normal;color:var(--muted)}.ttpaid{border-bottom:0;padding-top:10px!important;font-size:16px}
 .ttgrid{display:grid;gap:0 16px;align-items:start}
-.ttship{margin:6px 0 4px}.ttship .stat b{font-size:18px}.ttpart{margin-top:8px}.ttparth{border-bottom:1px solid var(--line);padding-bottom:6px!important}.ttparth b:first-child{font-size:14px}
+.ttship{margin:6px 0 4px}.ttship .stat b{--fs:18px}.ttpart{margin-top:8px}.ttparth{border-bottom:1px solid var(--line);padding-bottom:6px!important}.ttparth b:first-child{font-size:14px}
 @media (min-width:1000px){.host-reports>.ttwrap{grid-column:1/-1}.tttiles{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
   .ttgrid{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}.ttcols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}}.panel .hrow2:last-child{border-bottom:0}
 @media (max-width:440px){.top{gap:8px;padding-left:12px;padding-right:12px}.top h1 .b1{font-size:18px}.status{font-size:11px;padding:4px 8px}.status i{width:7px;height:7px}.brand{gap:9px}.mark{width:36px;height:36px;border-radius:11px}}
@@ -587,12 +591,14 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
 <header class="top">
   <div class="brand"><span class="mark"><img class="logo" alt="" width="40" height="40"></span><h1><span class="b1">Stockroom</span><span class="b2">x Stockroom</span></h1></div>
   <span class="status" id="status"><i></i><span>Connecting…</span></span>
+  <div class="topbtns">
   <button class="linkbtn" id="clockBtn">Clock</button>
   <button class="linkbtn" id="opBtn" hidden>Operator</button>
   <button class="linkbtn" id="askBtn" hidden>Ask</button>
   <button class="linkbtn" id="liveBtn" hidden>Live</button>
   <button class="linkbtn" id="tvBtn" hidden>TV</button>
   <button class="linkbtn" id="exportBtn" hidden>Export</button>
+  </div>
 </header>
 <div class="banner" id="banner"></div>
 <main id="view"></main>
@@ -4970,7 +4976,7 @@ function openExport(){
 /* ---------- views ---------- */
 function statusOf(i){ return !(i.qty>0) ? 'out' : i.queued ? 'q' : 'in'; }
 
-const stat = (v,l) => h('div',{class:'stat'}, h('b',{}, v), h('span',{}, l));
+const stat = (v,l) => h('div',{class:'stat'}, h('b',{style:'--len:'+Math.max(4, String(v).length)}, v), h('span',{}, l));
 function itemRow(i){
   const st = statusOf(i);
   const badge = st==='out' ? h('span',{class:'badge b-out'},'Sold out') : st==='q' ? h('span',{class:'badge b-q'},'Queued') : h('span',{class:'badge b-in'},'In stock');

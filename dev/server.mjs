@@ -355,7 +355,7 @@ async function mockTikTok(req, res, url){
   // With POST /mock-tiktok/config {big:n}, a busy day's statement S3 with n order lines (100 a page, each page taking
   // `delay` ms), to check that a sync that runs out of time carries on where it stopped.
   const now = Math.floor(Date.now() / 1000);
-  const S3 = {id:'S3', statement_time:now - 12 * 3600, settlement_amount:String(TT.big), revenue_amount:String(TT.big), payment_status:'PROCESSING', currency:'USD'};
+  const S3 = {id:'S3', statement_time:TT.bigAt, settlement_amount:String(TT.big), revenue_amount:String(TT.big), payment_status:'PROCESSING', currency:'USD'};
   if (path === '/finance/202309/statements') return send(res, 200, {code:0, data:{statements:TT.big ? [...MOCK_TIKTOK.statements, S3] : MOCK_TIKTOK.statements, next_page_token:''}});
   const st = /^\/finance\/202309\/statements\/(\w+)\/statement_transactions$/.exec(path);
   if (st && st[1] === 'S3' && TT.big){
@@ -412,7 +412,7 @@ const api = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/functions/v1/')) return await functions(req, res, url);
     if (url.pathname.startsWith('/mock-anthropic')) return await mockClaude(req, res, url);
     if (url.pathname === '/mock-tiktok/calls') return send(res, 200, TT.calls);
-    if (url.pathname === '/mock-tiktok/config'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); TT.big = +b.big || 0; TT.delay = +b.delay || 0; TT.pages = []; if ('budget' in b) process.env.TIKTOK_TIME_BUDGET_MS = b.budget ? String(b.budget) : ''; return send(res, 200, {ok:true, pages:TT.pages}); }
+    if (url.pathname === '/mock-tiktok/config'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); TT.big = +b.big || 0; TT.bigAt = Math.floor(Date.now() / 1000) - 12 * 3600; TT.delay = +b.delay || 0; TT.pages = []; if ('budget' in b) process.env.TIKTOK_TIME_BUDGET_MS = b.budget ? String(b.budget) : ''; return send(res, 200, {ok:true, pages:TT.pages}); }
     if (url.pathname === '/mock-tiktok/pages') return send(res, 200, TT.pages || []);
     if (url.pathname === '/mock-tiktok/add-order'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); if (b.reset){ TT.orders.splice(150); TT.orders.forEach(o => { o.status = 'AWAITING_SHIPMENT'; o.update_time = o.create_time; }); mockSeed(); return send(res, 200, {ok:true}); }
       if (b.ship || b.deliver){ const o = TT.orders.find(x => x.id === (b.ship || b.deliver)); if (o){ o.status = b.ship ? 'IN_TRANSIT' : 'DELIVERED'; o.update_time = Math.floor(Date.now() / 1000); } return send(res, 200, {ok:!!o}); } TT.orders.push(mockOrder(5000 + TT.orders.length, Math.floor(Date.now() / 1000), b.name || 'Squishy Butter', b.price || 12)); return send(res, 200, {ok:true}); }

@@ -284,8 +284,10 @@ async function syncNow(admin: any, link: any) {
   }
   const changed = rows.filter((r) => before.has(r.id) && before.get(r.id) !== stable(r.data)).map((r) => r.id);
   if (changed.length) {
+    // Only ones already pulled in full: one being pulled now keeps its place, so a statement that changes between
+    // runs is not started over forever.
     await admin.from("tiktok_statements").update({ transactions_synced_at: null, transactions_next_token: null })
-      .eq("company_id", link.company_id).in("id", changed);
+      .eq("company_id", link.company_id).in("id", changed).not("transactions_synced_at", "is", null);
   }
 
   // Pull the order breakdown for statements not pulled yet (new, changed, or one an earlier run ran out of time

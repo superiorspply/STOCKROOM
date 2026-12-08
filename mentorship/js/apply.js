@@ -36,7 +36,7 @@
     if (n === 1){
       if (!val('shop')) miss.push('your shop name or handle');
       if (!val('sales')) miss.push('your monthly sales');
-      if (!val('program')) miss.push('a program (or "Not sure yet")');
+      if (!val('program')) miss.push('where your shop is today');
     }
     if (n === 2 && val('goal').length < 10) miss.push('a sentence or two about what is holding your shop back');
     if (n === 3){

@@ -144,6 +144,15 @@ select t.ok(t.count($$select * from public.docs where coll = 'purchases'$$) = 0,
 select t.fails($$insert into public.docs(company_id, coll, id) select v::uuid, 'purchases', 'p3' from ids where k = 'A'$$, 'another company cannot add A''s purchases');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select t.ok(t.count($$select * from public.docs where coll = 'purchases'$$) = 1, 'owner can see purchases');
+-- Saved suppliers: owners and admins only too.
+select t.works($$insert into public.docs(company_id, coll, id, data) select v::uuid, 'vendors', 'v1', '{"name":"Plug"}' from ids where k = 'A'$$, 'owner can save a supplier');
+select t.ok(public.is_private_doc('vendors', 'v1'), 'suppliers are kept out of the live updates other roles hear');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok(t.count($$select * from public.docs where coll = 'vendors'$$) = 0, 'staff cannot see suppliers');
+select t.fails($$insert into public.docs(company_id, coll, id) select v::uuid, 'vendors', 'v2' from ids where k = 'A'$$, 'staff cannot add suppliers');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.ok(t.count($$select * from public.docs where coll = 'vendors'$$) = 0, 'another company cannot see A''s suppliers');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
 select t.works($$update public.docs set data = data || '{"paid":true}' where coll = 'bills' and id = 'b1'$$, 'admin can mark a bill paid');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');

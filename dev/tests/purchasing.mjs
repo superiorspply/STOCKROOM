@@ -44,18 +44,22 @@ try {
   await P.getByRole('button', {name:'+ Add another item'}).click();
   await line(2).getByLabel('Item').fill('Squishy pallet'); await line(2).getByLabel('Item').dispatchEvent('change');
   await line(2).getByLabel('Category').selectOption('squishy');
+  await line(2).getByText('For TikTok').click();
   await line(2).getByLabel('Quantity').fill('100'); await line(2).getByLabel('Cost each ($)').fill('1.5');
   await P.getByLabel('Shipping ($)').fill('40'); await P.getByLabel('Other fees ($)').fill('10');
   await P.getByLabel('Cash amount').fill('100');
   check((await P.locator('.sheet .paysum').textContent()).includes('$400.00 still owed'), 'the form shows what is still owed after a cash payment up front');
   check((await P.locator('.sheet .stickyfoot').textContent()).includes('total $500.00'), 'the form adds up the total (60 + 240 + 150 + 40 + 10)');
-  await P.screenshot({path:'/tmp/purchasing-form.png'});
+  await line(2).scrollIntoViewIfNeeded(); await P.screenshot({path:'/tmp/purchasing-form.png'});
   await P.getByRole('button', {name:'Save purchase'}).click();
   await P.getByRole('heading', {name:'PO-0001'}).waitFor({timeout:8000});
   let [po] = await purchases();
   check(po && po.no === 'PO-0001' && po.vendor === 'Plug Wholesale' && po.lines.length === 3 && !po.paid && !po.received && po.payments.length === 1 && po.payments[0].method === 'Cash' && po.payments[0].amount === 100, 'the purchase is saved as PO-0001 with $100 cash paid, not received');
   check((await P.locator('.sheet').textContent()).includes('Partly paid · $400.00 left'), 'the purchase shows partly paid with what is left');
   check((await items()).Widget.qty === 10, 'saving a purchase does not change inventory');
+  const vend = await P.evaluate(async () => { const db = await window.claude.use('db'); return (await db.collection('vendors').get()).docs.map(d => Object.assign({id:d.id}, d.data())); });
+  check(vend.length === 1 && vend[0].name === 'Plug Wholesale' && vend[0].contact.includes('plug@example.com') && po.vendorId === vend[0].id, 'a new supplier is saved with their contact and linked to the purchase');
+  check(po.lines[2].tiktok === true && po.lines[2].cat === 'squishy' && po.lines[0].cat === 'other' && !po.lines[0].tiktok, 'each line keeps its category and whether it is for TikTok');
   await P.waitForTimeout(400); await P.screenshot({path:'/tmp/purchasing-view.png'});
 
   // The purchase order as a web page and a PDF.
@@ -101,12 +105,14 @@ try {
   check(it.Widget.qty === 30 && Math.abs(it.Widget.cost - (10*2 + 20*(3 + 50*60/450/20)) / 30) < 0.001, 'the existing item gets the stock and an average landed cost');
   check(it.Runner.qty === 6 && it.Runner.sizes['11'] === 4 && it.Runner.sizes['10'] === 2, 'the shoe gets 4 pairs in size 11');
   const sq = it['Squishy pallet'];
+  check(sq && sq.tiktok === true && !it.Widget.tiktok, 'receiving marks the TikTok item as For TikTok in inventory');
   check(sq && sq.qty === 100 && sq.category === 'Squishy' && sq.source === 'invoice' && Math.abs(sq.cost - (1.5 + 50*150/450/100)) < 0.0001 && /Plug Wholesale/.test(sq.notes), 'the new item is created with its landed cost and supplier');
   check(po.received && po.lines.every(l => l.in && l.itemId), 'the purchase is marked received and linked to the items');
   check(!(await P.getByRole('button', {name:'Receive into inventory'}).count()), 'a received purchase cannot be received twice');
 
   // Buy again copies the lines into a new purchase.
   await P.getByRole('button', {name:'Buy again'}).click();
+  check(!(await P.getByText('Save as a new supplier').isVisible()), 'a saved supplier is not offered to be saved again');
   await P.getByLabel('Quantity').first().fill('5');
   await P.getByRole('button', {name:'Save purchase'}).click();
   await P.getByRole('heading', {name:'PO-0002'}).waitFor({timeout:8000});
@@ -122,6 +128,19 @@ try {
   await P.getByRole('button', {name:'Suppliers', exact:true}).click();
   const sup = await P.locator('.billrow').textContent();
   check(await P.locator('.billrow').count() === 1 && sup.includes('Plug Wholesale') && sup.includes('2 purchases'), 'the suppliers view groups by supplier');
+  await P.getByRole('button', {name:'+ Add supplier'}).click();
+  await P.getByLabel('Name', {exact:true}).fill('Shoe Plug'); await P.getByLabel('Contact').fill('@shoeplug');
+  await P.getByRole('button', {name:'Save supplier'}).click();
+  await P.getByRole('button', {name:'New purchase from Shoe Plug'}).waitFor({timeout:8000});
+  check(true, 'a supplier can be added on its own');
+  await P.getByRole('button', {name:'New purchase from Shoe Plug'}).click();
+  check(await P.getByLabel('Supplier', {exact:true}).inputValue() === 'Shoe Plug' && await P.getByLabel('Supplier contact').inputValue() === '@shoeplug', 'a new purchase from a saved supplier starts with their name and contact');
+  await P.keyboard.press('Escape'); await P.waitForTimeout(300);
+  check(await P.locator('.billrow').count() === 2, 'the saved supplier is listed');
+  await P.getByRole('button', {name:'Categories', exact:true}).click();
+  const cats = await P.locator('#view').textContent();
+  check(cats.includes('for TikTok · 200 units') && cats.includes('Squishy'), 'the categories view splits what was bought for TikTok');
+  await P.screenshot({path:'/tmp/purchasing-cats.png'});
   await P.screenshot({path:'/tmp/purchasing-suppliers.png'});
   await P.getByRole('button', {name:'Purchases', exact:true}).click();
 
@@ -135,6 +154,10 @@ try {
   await P.getByRole('button', {name:'Add to inventory'}).click();
   await P.getByText('saved it in Buying').waitFor({timeout:10000});
   const p3 = (await purchases()).find(x => x.no === 'PO-0003');
+  await P.getByRole('tab', {name:'Inventory'}).click();
+  await P.getByRole('button', {name:/^For TikTok 1/}).click();
+  check(await P.locator('.row', {hasText:'Squishy pallet'}).count() === 1 && !(await P.locator('.row', {hasText:'Widget'}).count()), 'inventory can show only the items for TikTok');
+  await P.getByRole('button', {name:/^All \d+/}).click();
   check(p3 && p3.vendor === 'Box Co' && p3.received && p3.lines.length === 2 && p3.lines.every(l => l.itemId && l.in), 'bringing in stock saves a received purchase linked to the items');
 
   // Delete.

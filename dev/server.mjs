@@ -302,7 +302,7 @@ function mockOperator(body){
 // A stand-in TikTok Shop: an authorize page that sends you straight back with a code, token endpoints,
 // and signed finance endpoints. Statement transactions only answer on 202309, so the function's
 // fallback from newer versions is exercised.
-const TT = {key:'tt-app-key', secret:'tt-app-secret', calls:[], orders:[]};
+const TT = {key:'tt-app-key', secret:'tt-app-secret', calls:[], orders:[], big:0, delay:0, pages:[]};
 // Live orders for the TV dashboard: 150 placed over the last quarter hour (so the dashboard pages through them),
 // plus any a test adds with POST /mock-tiktok/add-order.
 // Where the stand-in orders go: TikTok's recipient address, with the state and city as "district" levels.
@@ -352,8 +352,19 @@ async function mockTikTok(req, res, url){
     const page = list.slice(from, from + size);
     return send(res, 200, {code:0, data:{orders:page, total_count:list.length, next_page_token:from + size < list.length ? String(from + size) : ''}});
   }
-  if (path === '/finance/202309/statements') return send(res, 200, {code:0, data:{statements:MOCK_TIKTOK.statements, next_page_token:''}});
+  // With POST /mock-tiktok/config {big:n}, a busy day's statement S3 with n order lines (100 a page, each page taking
+  // `delay` ms), to check that a sync that runs out of time carries on where it stopped.
+  const now = Math.floor(Date.now() / 1000);
+  const S3 = {id:'S3', statement_time:now - 12 * 3600, settlement_amount:String(TT.big), revenue_amount:String(TT.big), payment_status:'PROCESSING', currency:'USD'};
+  if (path === '/finance/202309/statements') return send(res, 200, {code:0, data:{statements:TT.big ? [...MOCK_TIKTOK.statements, S3] : MOCK_TIKTOK.statements, next_page_token:''}});
   const st = /^\/finance\/202309\/statements\/(\w+)\/statement_transactions$/.exec(path);
+  if (st && st[1] === 'S3' && TT.big){
+    const from = +(q.page_token || 0), to = Math.min(TT.big, from + 100);
+    TT.pages.push(from);
+    await new Promise(r => setTimeout(r, TT.delay));
+    const tx = []; for (let i = from; i < to; i++) tx.push({id:'B' + i, type:'ORDER', order_id:String(8800000 + i), order_create_time:now - 20 * 3600, revenue_amount:'1.00', settlement_amount:'1.00', currency:'USD'});
+    return send(res, 200, {code:0, data:{transactions:tx, next_page_token:to < TT.big ? String(to) : ''}});
+  }
   if (st) return send(res, 200, {code:0, data:{transactions:st[1] === 'S1' ? MOCK_TIKTOK.transactions : [], next_page_token:''}});
   send(res, 200, {code:40006, message:'api version not supported'});
 }
@@ -401,6 +412,8 @@ const api = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/functions/v1/')) return await functions(req, res, url);
     if (url.pathname.startsWith('/mock-anthropic')) return await mockClaude(req, res, url);
     if (url.pathname === '/mock-tiktok/calls') return send(res, 200, TT.calls);
+    if (url.pathname === '/mock-tiktok/config'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); TT.big = +b.big || 0; TT.delay = +b.delay || 0; TT.pages = []; if ('budget' in b) process.env.TIKTOK_TIME_BUDGET_MS = b.budget ? String(b.budget) : ''; return send(res, 200, {ok:true, pages:TT.pages}); }
+    if (url.pathname === '/mock-tiktok/pages') return send(res, 200, TT.pages || []);
     if (url.pathname === '/mock-tiktok/add-order'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); if (b.reset){ TT.orders.splice(150); TT.orders.forEach(o => { o.status = 'AWAITING_SHIPMENT'; o.update_time = o.create_time; }); mockSeed(); return send(res, 200, {ok:true}); }
       if (b.ship || b.deliver){ const o = TT.orders.find(x => x.id === (b.ship || b.deliver)); if (o){ o.status = b.ship ? 'IN_TRANSIT' : 'DELIVERED'; o.update_time = Math.floor(Date.now() / 1000); } return send(res, 200, {ok:!!o}); } TT.orders.push(mockOrder(5000 + TT.orders.length, Math.floor(Date.now() / 1000), b.name || 'Squishy Butter', b.price || 12)); return send(res, 200, {ok:true}); }
     if (url.pathname.startsWith('/mock-tiktok')) return await mockTikTok(req, res, url);

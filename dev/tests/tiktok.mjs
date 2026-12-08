@@ -128,6 +128,27 @@ try {
   const n = await P.getByRole('button', {name:/Order 5770001/}).count();
   check(n === 1, 'syncing again does not duplicate orders');
 
+  // A busy day's statement too big for one run: each run stops in time, keeps its place and the next carries on.
+  const mock = (path, body) => fetch(API + '/mock-tiktok/' + path, body ? {method:'POST', body:JSON.stringify(body)} : {}).then(r => r.json());
+  await mock('config', {big:450, delay:150, budget:400});
+  const s1Calls = (await mock('calls')).filter(c => /statements\/S1\//.test(c)).length;
+  const syncOnce = () => P.evaluate(async () => (await window.claude.use('tiktok')).sync());
+  psql("update public.tiktok_links set sync_started_at = null");
+  const r1 = await syncOnce();
+  const kept = psql("select coalesce(transactions_next_token, '') || '|' || (transactions_synced_at is null) from public.tiktok_statements where id = 'S3'").trim();
+  const got1 = +psql("select count(*) from public.tiktok_transactions where statement_id = 'S3'").trim();
+  check(r1.more && kept.startsWith(String(got1) + '|') && kept.endsWith('|true') && got1 > 0 && got1 < 450, 'a run that runs out of time saves the lines it pulled and keeps its place (' + JSON.stringify(r1) + ', ' + got1 + ' lines, kept ' + kept + ')');
+  let rounds = 1, r = r1;
+  while (r.more && rounds < 20){ r = await syncOnce(); rounds++; }
+  const pages = await mock('pages');
+  const got = +psql("select count(*) from public.tiktok_transactions where statement_id = 'S3'").trim();
+  const left = psql("select coalesce(transactions_next_token, 'none') || '|' || (transactions_synced_at is not null) from public.tiktok_statements where id = 'S3'").trim();
+  check(got === 450 && left === 'none|true' && rounds > 1, 'later runs carry on until every line is in (' + got + ' lines in ' + rounds + ' runs, ' + left + ')');
+  check(pages.length === new Set(pages).size, 'no page is pulled twice (' + pages.join(',') + ')');
+  check((await mock('calls')).filter(c => /statements\/S1\//.test(c)).length === s1Calls, 'a paid statement already pulled is not pulled again');
+  await mock('config', {big:0, budget:0});
+  psql("delete from public.tiktok_transactions where statement_id = 'S3'; delete from public.tiktok_statements where id = 'S3'");
+
   P.once('dialog', d => d.accept());
   await P.getByRole('button', {name:'Disconnect'}).click();
   await P.getByRole('button', {name:'Connect TikTok Shop'}).waitFor({timeout:8000});

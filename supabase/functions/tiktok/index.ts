@@ -18,7 +18,8 @@ const AUTH = () => env("TIKTOK_AUTH_BASE") || "https://auth.tiktok-shops.com";
 // Finance API versions to try, newest first. TikTok retires old versions, so a failing one falls back to the next.
 const STATEMENT_VERSIONS = ["202309"];
 const TRANSACTION_VERSIONS = ["202501", "202309"];
-const FIRST_SYNC_DAYS = 90, OVERLAP_DAYS = 3, TIME_BUDGET_MS = 100_000, AUTO_BUDGET_MS = 130_000;
+// A run must end well inside the 150 s an edge function may take: one TikTok page plus saving it takes a few seconds.
+const FIRST_SYNC_DAYS = 90, OVERLAP_DAYS = 3, TIME_BUDGET_MS = 75_000, AUTO_BUDGET_MS = 110_000, REPULL_UNPAID_MS = 6 * 3600_000;
 
 class Fail extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
 function reply(status: number, body: unknown) {
@@ -252,6 +253,7 @@ async function freshToken(admin: any, link: any) {
 // deno-lint-ignore no-explicit-any
 async function syncNow(admin: any, link: any) {
   const started = Date.now();
+  const budget = () => Number(env("TIKTOK_TIME_BUDGET_MS")) || TIME_BUDGET_MS;   // the dev server's test sets a short one
   await freshToken(admin, link);
   // From a few days before the newest statement already pulled (statements can change until paid), or 90 days back.
   const { data: last } = await admin.from("tiktok_statements").select("statement_time").eq("company_id", link.company_id)
@@ -270,38 +272,72 @@ async function syncNow(admin: any, link: any) {
       statements.push(...listIn(d)); token = String(d.next_page_token || "");
     } while (token);
   });
+  // A statement whose figures changed since its lines were pulled (TikTok adjusts statements until they are paid)
+  // has its lines pulled again; unchanged ones are not, so a busy shop's big daily statements are not re-read every hour.
+  const { data: had } = await admin.from("tiktok_statements").select("id, data").eq("company_id", link.company_id)
+    .gte("statement_time", new Date(since - 864e5).toISOString());
+  const before = new Map((had || []).map((r: { id: string; data: unknown }) => [r.id, stable(r.data)]));
   const rows = statements.map((s) => ({ company_id: link.company_id, id: String(s.id), statement_time: unixIso(s.statement_time), data: s }));
   for (let i = 0; i < rows.length; i += 200) {
     const { error } = await admin.from("tiktok_statements").upsert(rows.slice(i, i + 200));
     if (error) throw new Fail(500, error.message);
   }
+  const changed = rows.filter((r) => before.has(r.id) && before.get(r.id) !== stable(r.data)).map((r) => r.id);
+  if (changed.length) {
+    // Only ones already pulled in full: one being pulled now keeps its place, so a statement that changes between
+    // runs is not started over forever.
+    await admin.from("tiktok_statements").update({ transactions_synced_at: null, transactions_next_token: null })
+      .eq("company_id", link.company_id).in("id", changed).not("transactions_synced_at", "is", null);
+  }
 
-  // Pull the order breakdown for new or recent statements, and any an earlier sync ran out of time for.
-  const { data: todo, error: te } = await admin.from("tiktok_statements").select("id, statement_time").eq("company_id", link.company_id)
-    .or(`transactions_synced_at.is.null,statement_time.gte.${new Date(since).toISOString()}`).order("statement_time", { ascending: true });
+  // Pull the order breakdown for statements not pulled yet (new, changed, or one an earlier run ran out of time
+  // for), plus unpaid ones again every few hours. A big statement takes many pages: the page token is kept after
+  // each few pages, so a run that runs out of time carries on where it stopped next time instead of starting over.
+  const { data: todo, error: te } = await admin.from("tiktok_statements").select("id, statement_time, data, transactions_synced_at, transactions_next_token")
+    .eq("company_id", link.company_id)
+    .or(`transactions_synced_at.is.null,and(statement_time.gte.${new Date(since).toISOString()},transactions_synced_at.lt.${new Date(Date.now() - REPULL_UNPAID_MS).toISOString()})`)
+    .order("statement_time", { ascending: true });
   if (te) throw new Fail(500, te.message);
+  // deno-lint-ignore no-explicit-any
+  const due = (todo || []).filter((s: any) => !s.transactions_synced_at || String(s.data?.payment_status || "") !== "PAID");
   let done = 0, transactions = 0, more = false;
-  for (const s of todo) {
-    if (Date.now() - started > TIME_BUDGET_MS) { more = true; break; }
-    const tx: Record<string, unknown>[] = [];
-    await firstWorking(TRANSACTION_VERSIONS, async (v) => {
-      tx.length = 0; let t = "";
+  for (const s of due) {
+    if (Date.now() - started > budget()) { more = true; break; }
+    const resume = String(s.transactions_next_token || "");
+    let finished = false;
+    const pull = async (v: string, from: string) => {
+      let t = from, pages = 0, batch: Record<string, unknown>[] = [];
+      const keep = async (next: string) => {
+        const txRows = batch.map((x) => ({
+          company_id: link.company_id, id: String(x.id ?? `${s.id}-${x.order_id ?? ""}-${x.order_create_time ?? ""}`), statement_id: s.id,
+          order_id: String(x.order_id ?? ""), at: unixIso(x.order_create_time) || s.statement_time, data: slim(x),
+        }));
+        await saveLines(admin, txRows);
+        transactions += txRows.length; batch = [];
+        await admin.from("tiktok_statements").update({ transactions_next_token: next || null }).eq("company_id", link.company_id).eq("id", s.id);
+      };
       do {
         const d = await tiktok(`/finance/${v}/statements/${s.id}/statement_transactions`, link, { sort_field: "order_create_time", page_size: 100, page_token: t });
-        tx.push(...listIn(d)); t = String(d.next_page_token || "");
+        batch.push(...listIn(d)); t = String(d.next_page_token || ""); pages++;
+        if (t && pages % 10 === 0) await keep(t);
+        if (t && Date.now() - started > budget()) { await keep(t); more = true; return; }
       } while (t);
+      await keep("");
+      finished = true;
+    };
+    await firstWorking(TRANSACTION_VERSIONS, async (v) => {
+      // A kept page token TikTok no longer accepts: start this statement again from its first page.
+      if (resume) { try { return await pull(v, resume); } catch (e) { if (!(e instanceof Fail)) throw e; } }
+      await pull(v, "");
     });
-    const txRows = tx.map((x, i) => ({
-      company_id: link.company_id, id: String(x.id ?? `${s.id}-${i}`), statement_id: s.id, order_id: String(x.order_id ?? ""),
-      at: unixIso(x.order_create_time) || s.statement_time, data: slim(x),
-    }));
-    await saveLines(admin, txRows);
-    await admin.from("tiktok_statements").update({ transactions_synced_at: new Date().toISOString() }).eq("company_id", link.company_id).eq("id", s.id);
-    done++; transactions += txRows.length;
+    if (!finished) break;
+    await admin.from("tiktok_statements").update({ transactions_synced_at: new Date().toISOString(), transactions_next_token: null })
+      .eq("company_id", link.company_id).eq("id", s.id);
+    done++;
   }
   // A round that got this far worked, so any earlier error is cleared; synced_at is set once nothing is left.
   await admin.from("tiktok_links").update(more ? { sync_error: null } : { synced_at: new Date().toISOString(), sync_error: null }).eq("company_id", link.company_id);
-  return { statements: rows.length, synced: done, left: todo.length - done, transactions, more };
+  return { statements: rows.length, synced: done, left: due.length - done, transactions, more };
 }
 
 // Saves order lines in batches. Each line written updates the running totals, so a batch can run past the
@@ -331,6 +367,13 @@ function slim(o: any, top = true): Record<string, unknown> {
     else if (top && (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 200))) out[k] = v;
   }
   return out;
+}
+
+// JSON with keys in order, so a statement read back from the database (which reorders keys) compares equal.
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
+  if (v && typeof v === "object") return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable((v as Record<string, unknown>)[k])).join(",") + "}";
+  return JSON.stringify(v);
 }
 
 // Runs fn with each API version until one works; remembers nothing, so a retired version costs one failed call.

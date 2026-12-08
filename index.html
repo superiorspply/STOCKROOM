@@ -342,6 +342,8 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .pl{gap:4px 10px;margin-top:8px}.pl .low{color:var(--bad)}
 .bkp{border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface)}
 .b-bad{background:#3a1216;color:var(--bad)}
+.ttb{background:#0b2a2e;color:#25f4ee}
+.chk[hidden]{display:none}
 .lnk{color:var(--accent);font-weight:600;text-decoration:none}
 .brow{margin:10px 0 2px}.bl{display:flex;justify-content:space-between;gap:8px;font-size:14px}.bl span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt{height:8px;border-radius:99px;background:var(--surface2,#222228);margin-top:5px;overflow:hidden}.bf{height:100%;border-radius:99px;background:var(--accent)}.bs{font-size:12px;color:var(--muted);margin-top:3px}
@@ -752,6 +754,7 @@ function subscribe(){
     if (d.exists){ const v = d.data() || {}; if (num(v.medium)>=2 && num(v.large)>num(v.medium)) state.orderQty = {medium:int(v.medium), large:int(v.large)}; }
   }, ()=>{});
   if (state.isAdmin) state.db.collection('bills').onSnapshot(snap=>{ state.bills = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderBillsIfOpen(); }, ()=>{ state.bills = []; });
+  if (state.isAdmin) state.db.collection('vendors').onSnapshot(snap=>{ state.vendors = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.vendors = []; });
   if (state.isAdmin) state.db.collection('purchases').onSnapshot(snap=>{ state.purchases = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.purchases = []; });
   if (state.isAdmin) state.db.doc('settings/stockx').onSnapshot(d=>{ state.stockx = d.exists ? (d.data()||{}) : null; }, ()=>{});
   state.db.collection('employees').onSnapshot(snap=>{ state.employees = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.employees = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{ state.loaded.employees = true; });
@@ -888,6 +891,7 @@ function openItemForm(item, prefill){
   const notes = h('textarea',{placeholder:'Condition, size, anything you want to remember'}); notes.value = it.notes||'';
   const styleIn = h('input',{type:'text',class:'mono',value:it.styleCode||pre.styleCode||'',placeholder:'e.g. DZ5485-612',autocapitalize:'characters',autocomplete:'off',autocorrect:'off',spellcheck:'false'});
   const queued = h('input',{type:'checkbox'}); queued.checked = !!it.queued;
+  const forTT = h('input',{type:'checkbox'}); forTT.checked = !!it.tiktok;
   const err = h('p',{class:'err'});
   const initialSizes = editing ? sizeMapOf(it) : (pre.sizes||{});
   const sizeVals = Object.assign({}, initialSizes);
@@ -976,6 +980,7 @@ function openItemForm(item, prefill){
     field('Large order price ($) · '+rangeText('large'), priceLar, 'Leave blank to use the Medium price.'),
     field('Notes', notes),
     h('label',{class:'check'}, queued, 'Queued for the next stream'),
+    h('label',{class:'check'}, forTT, 'For TikTok'),
     err,
     h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:closeSheet},'Cancel'), save),
     (editing && state.isAdmin) ? h('div',{style:'margin-top:16px;text-align:center'}, h('button',{class:'linkdanger',type:'button',onclick:()=>confirmSheet('Delete item','Delete '+it.sku+' ('+it.name+')? Past sales stay in your sales history.','Delete item',()=>write(()=>state.db.doc('items/'+it.id).delete()))},'Delete this item')) : null);
@@ -990,7 +995,7 @@ function openItemForm(item, prefill){
     if (!sk){ err.textContent = 'Enter a SKU.'; sku.focus(); return; }
     if (q < 0){ err.textContent = 'Quantity cannot be negative.'; return; }
     if (state.items.some(x => x.sku===sk && x.id!==it.id)){ err.textContent = sk+' is already used by another item.'; sku.focus(); return; }
-    const data = { sku:sk, name:nm, category:catLabel(cat.value), qty:q, cost:(showCost() ? round4(num(cost.value)) : (it.cost||0)), price:round4(num(price.value)), priceMedium:String(priceMed.value).trim()==='' ? null : round4(num(priceMed.value)), priceLarge:String(priceLar.value).trim()==='' ? null : round4(num(priceLar.value)), tiers:[], caseQty:(int(caseIn.value)>1 ? int(caseIn.value) : null), location:loc.value.trim(), notes:notes.value.trim(), queued:queued.checked && q>0, updatedAt:nowIso() };
+    const data = { sku:sk, name:nm, category:catLabel(cat.value), qty:q, cost:(showCost() ? round4(num(cost.value)) : (it.cost||0)), price:round4(num(price.value)), priceMedium:String(priceMed.value).trim()==='' ? null : round4(num(priceMed.value)), priceLarge:String(priceLar.value).trim()==='' ? null : round4(num(priceLar.value)), tiers:[], caseQty:(int(caseIn.value)>1 ? int(caseIn.value) : null), location:loc.value.trim(), notes:notes.value.trim(), queued:queued.checked && q>0, tiktok:forTT.checked, updatedAt:nowIso() };
     data.sizes = sn ? sizesObj : null; data.sizeType = sn ? (cat.value==='clothing' ? 'apparel' : typeSel.value) : null; data.styleCode = cat.value==='sneakers' ? styleNorm(styleIn.value) : '';
     save.disabled = true;
     if (photoBlob && state.assets){
@@ -4485,10 +4490,17 @@ function puPayRows(due, onChange){
 const puPaySum = (el, entered, due)=>{ const rem = round2(due-entered); el.textContent = entered>0 ? (rem>0.004 ? money(entered)+' paid · '+money(rem)+' still owed' : rem<-0.004 ? 'That is '+money(-rem)+' more than the total' : money(entered)+' paid · paid in full') : 'Enter an amount next to each way you paid.'; el.className = 'paysum'+(rem<-0.004 ? ' over' : ''); };
 const poRecvBadge = p => h('span',{class:'badge '+(p.received ? 'b-in' : 'b-q')}, p.received ? 'Received' : 'Not received');
 const poItemLabel = it => it.sku+' · '+it.name;
+const ttBadge = ()=>h('span',{class:'badge ttb'}, 'TikTok');
+const poHasTT = p => (p.lines||[]).some(l=>l.tiktok);
 function nextPoNo(){ let max = 0; for (const p of state.purchases||[]){ const m = /^PO-(\d+)$/.exec(p.no||''); if (m) max = Math.max(max, +m[1]); } return 'PO-'+String(max+1).padStart(4,'0'); }
+// Saved suppliers (vendors/<id> {name, contact, note}, owners and admins only).
+const savedVendors = ()=>(state.vendors||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+const vendorByName = n => { const k = String(n||'').trim().toLowerCase(); return k ? savedVendors().find(v=>String(v.name||'').trim().toLowerCase()===k) || null : null; };
+function vUpsert(id, data){ const L = state.vendors || (state.vendors = []); const i = L.findIndex(x=>x.id===id); const v = Object.assign({}, i>=0 ? L[i] : {}, data, {id}); if (i>=0) L[i] = v; else L.push(v); return v; }
 function poVendors(){
   const m = {};
-  for (const p of state.purchases||[]){ const v = String(p.vendor||'').trim(); if (!v) continue; const k = v.toLowerCase(); if (!m[k] || poDay(p) > m[k].date) m[k] = {name:v, contact:p.contact||'', date:poDay(p)}; }
+  for (const v of savedVendors()){ const n = String(v.name||'').trim(); if (n) m[n.toLowerCase()] = {name:n, contact:v.contact||'', date:'', saved:true}; }
+  for (const p of state.purchases||[]){ const v = String(p.vendor||'').trim(); if (!v) continue; const k = v.toLowerCase(); if (m[k] && m[k].saved){ if (poDay(p) > m[k].date) m[k].date = poDay(p); continue; } if (!m[k] || poDay(p) > m[k].date) m[k] = {name:v, contact:p.contact||'', date:poDay(p)}; }
   return Object.values(m).sort((a,b)=>a.name.localeCompare(b.name));
 }
 // Keep the list current straight after a save, before the live update arrives.
@@ -4514,28 +4526,47 @@ function renderPurchasing(){
   host.append(rangeChips(r, renderList));
   host.append(h('div',{class:'sum'}, stat(money(inRange.reduce((a,p)=>a+poTotal(p),0)), 'bought · '+rangeLabel(r)), stat(money(unpaid.reduce((a,p)=>a+puBalance(p),0)), 'still owed ('+unpaid.length+')'), stat(String(waiting.length), 'not received yet')));
   const v = state.pview || 'list';
-  host.append(h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l))));
+  host.append(h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers'],['cats','Categories']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l))));
   if (v==='vendors'){
     const g = {};
-    for (const p of inRange){ const name = String(p.vendor||'').trim() || 'No supplier'; const k = name.toLowerCase(); const x = g[k] || (g[k] = {name, n:0, units:0, spent:0, owed:0, last:''}); x.n++; x.units += poUnits(p); x.spent += poTotal(p); x.owed += puBalance(p); if (poDay(p) > x.last) x.last = poDay(p); }
-    const rows = Object.values(g).sort((a,b)=>b.spent-a.spent);
-    if (!rows.length){ host.append(h('p',{class:'empty'}, 'No purchases in these dates.')); return; }
-    host.append(h('div',{class:'row wide'}, rows.map(x=>h('button',{class:'att billrow',type:'button',onclick:()=>{ state.pview = 'list'; state.pq = x.name==='No supplier' ? '' : x.name; renderList(); }},
-      h('span',{class:'attl'}, h('span',{}, x.name), h('small',{}, [x.n+' purchase'+(x.n===1?'':'s'), fmtN(x.units)+' units', 'last '+fmtDate(x.last+'T12:00'), x.owed>0.004 ? money(x.owed)+' unpaid' : ''].filter(Boolean).join(' · '))),
+    for (const x of savedVendors()){ const name = String(x.name||'').trim(); if (name) g[name.toLowerCase()] = {name, id:x.id, contact:x.contact||'', n:0, units:0, spent:0, owed:0, last:''}; }
+    for (const p of all){ const name = String(p.vendor||'').trim(); if (!name) continue; const k = name.toLowerCase(); const x = g[k] || (g[k] = {name, id:null, contact:p.contact||'', n:0, units:0, spent:0, owed:0, last:''});
+      x.owed += puBalance(p); if (poDay(p) > x.last) x.last = poDay(p); if (inBounds(poDay(p)+'T12:00', bnd)){ x.n++; x.units += poUnits(p); x.spent += poTotal(p); } }
+    const rows = Object.values(g).sort((a,b)=>b.spent-a.spent || a.name.localeCompare(b.name));
+    host.append(h('div',{class:'billtop',style:'margin:0 0 10px'}, h('div',{}, h('span',{}, 'Your saved suppliers, and what you bought from each in these dates.')), h('button',{class:'btn',type:'button',style:'white-space:nowrap',onclick:()=>openVendorForm()}, '+ Add supplier')));
+    if (!rows.length){ host.append(h('p',{class:'empty'}, 'No suppliers yet. Add one, or type a new one on a purchase and it is saved for next time.')); return; }
+    host.append(h('div',{class:'row wide'}, rows.map(x=>h('button',{class:'att billrow',type:'button',onclick:()=>x.id ? openVendor(x.id) : openVendorForm(null, {name:x.name, contact:x.contact})},
+      h('span',{class:'attl'}, h('span',{}, x.name), h('small',{}, [x.n ? x.n+' purchase'+(x.n===1?'':'s')+' · '+fmtN(x.units)+' units' : 'nothing bought in these dates', x.last ? 'last '+fmtDate(x.last+'T12:00') : '', x.owed>0.004 ? money(x.owed)+' still owed' : ''].filter(Boolean).join(' · ')),
+        x.id ? null : h('span',{class:'billbadges'}, h('span',{class:'badge b-q'}, 'Not saved · tap to save'))),
       h('span',{class:'attv'}, money(x.spent)), h('span',{class:'attc','aria-hidden':'true'},'›')))));
     return;
   }
+  if (v==='cats'){
+    const g = {}, tt = {spent:0, units:0}, other = {spent:0, units:0};
+    for (const p of inRange) for (const l of (p.lines||[])){
+      const k = catKey(l.cat||'other'), x = g[k] || (g[k] = {k, spent:0, units:0, ttSpent:0, ttUnits:0}), t = poLineTotal(l), u = int(l.qty);
+      x.spent += t; x.units += u; if (l.tiktok){ x.ttSpent += t; x.ttUnits += u; tt.spent += t; tt.units += u; } else { other.spent += t; other.units += u; }
+    }
+    host.append(h('div',{class:'sum'}, stat(money(round2(tt.spent)), 'for TikTok · '+fmtN(tt.units)+' units'), stat(money(round2(other.spent)), 'not for TikTok · '+fmtN(other.units)+' units')));
+    const rows = CATS.map(([k])=>g[k]).filter(Boolean).sort((a,b)=>b.spent-a.spent);
+    if (!rows.length){ host.append(h('p',{class:'empty'}, 'No purchases in these dates.')); return; }
+    host.append(h('p',{class:'hint',style:'margin:0 0 8px'}, 'Item costs only; shipping and fees are not split by category.'));
+    host.append(h('div',{class:'row wide'}, rows.map(x=>h('div',{class:'att billrow',style:'cursor:default'},
+      h('span',{class:'attl'}, h('span',{}, catLabel(x.k)), h('small',{}, [fmtN(x.units)+' units', x.ttUnits ? fmtN(x.ttUnits)+' for TikTok ('+money(round2(x.ttSpent))+')' : 'none for TikTok'].join(' · '))),
+      h('span',{class:'attv'}, money(round2(x.spent)))))));
+    return;
+  }
   const f = state.pfilter || 'all';
-  host.append(h('div',{class:'chips'}, [['all','All'],['unpaid','Unpaid'],['waiting','Not received']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.pfilter = k; renderList(); }}, l))));
+  host.append(h('div',{class:'chips'}, [['all','All'],['unpaid','Unpaid'],['waiting','Not received'],['tiktok','For TikTok']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.pfilter = k; renderList(); }}, l))));
   const q = (state.pq||'').trim().toLowerCase();
   host.append(h('div',{class:'searchrow',style:'margin:0 0 10px'}, h('input',{class:'search',type:'search',placeholder:'Search supplier, PO #, item or notes',value:state.pq||'','aria-label':'Search purchases',oninput:e=>{ state.pq = e.target.value; clearTimeout(state.pqT); state.pqT = setTimeout(()=>{ renderList(); const s = host.querySelector('input[type=search]'); if (s){ s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); }})));
-  const list = (f==='all' ? inRange : all).filter(p=>(f==='all' || (f==='unpaid' && puBalance(p)>0.004) || (f==='waiting' && !p.received))
+  const list = (f==='all' || f==='tiktok' ? inRange : all).filter(p=>(f==='all' || (f==='unpaid' && puBalance(p)>0.004) || (f==='waiting' && !p.received) || (f==='tiktok' && poHasTT(p)))
     && (!q || [p.vendor,p.no,p.ref,p.note].concat((p.lines||[]).map(l=>l.name+' '+(l.sku||''))).some(x=>String(x||'').toLowerCase().includes(q))));
   if (!list.length){ host.append(h('p',{class:'empty'}, f==='all' ? 'No purchases match these dates.' : 'Nothing here. Nice.')); return; }
   host.append(h('div',{class:'row wide'}, list.map(p=>h('button',{class:'att billrow',type:'button',onclick:()=>openPurchase(p.id)},
     h('span',{class:'attl'}, h('span',{}, p.vendor || 'No supplier'),
       h('small',{}, [p.no, fmtDate(poDay(p)+'T12:00'), fmtN(poUnits(p))+' unit'+(poUnits(p)===1?'':'s')+' · '+(p.lines||[]).length+' line'+((p.lines||[]).length===1?'':'s'), p.ref ? 'their #'+p.ref : ''].filter(Boolean).join(' · ')),
-      h('span',{class:'billbadges'}, buyPaidBadge(p), poRecvBadge(p))),
+      h('span',{class:'billbadges'}, buyPaidBadge(p), poRecvBadge(p), poHasTT(p) ? ttBadge() : null)),
     h('span',{class:'attv'}, money(poTotal(p))), h('span',{class:'attc','aria-hidden':'true'},'›')))));
 }
 
@@ -4543,7 +4574,7 @@ function renderPurchasing(){
 function openPurchaseForm(id, prefill){
   const p0 = id ? (state.purchases||[]).find(x=>x.id===id) : null;
   if (id && !p0) return;
-  const blank = ()=>({itemId:'', name:'', sku:'', size:'', sizeType:'', cat:'other', qty:1, cost:0});
+  const blank = ()=>({itemId:'', name:'', sku:'', size:'', sizeType:'', cat:'other', tiktok:false, qty:1, cost:0});
   const P = JSON.parse(JSON.stringify(p0 || Object.assign({vendor:'', contact:'', ref:'', date:localDay(nowIso()), lines:[], shipping:0, fees:0, note:''}, prefill||{})));
   if (!P.lines.length) P.lines.push(blank());
   const items = state.items.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
@@ -4552,7 +4583,12 @@ function openPurchaseForm(id, prefill){
   const dlVend = h('datalist',{id:'poVendList'}, poVendors().map(x=>h('option',{value:x.name})));
   const vendor = h('input',{type:'text',value:P.vendor,list:'poVendList',placeholder:'Who you bought from',autocomplete:'off'});
   const contact = h('textarea',{rows:'2',placeholder:'Phone, email, address (optional)'}); contact.value = P.contact||'';
-  vendor.addEventListener('change', ()=>{ if (contact.value.trim()) return; const x = poVendors().find(x=>x.name.toLowerCase()===vendor.value.trim().toLowerCase()); if (x && x.contact) contact.value = x.contact; });
+  // Picking a saved supplier fills in their contact. A new name is saved as a supplier unless untick.
+  const saveV = h('input',{type:'checkbox'}); saveV.checked = true;
+  const saveVBox = h('label',{class:'chk',style:'margin:-6px 0 12px'}, saveV, h('span',{}, ' Save as a new supplier'));
+  const syncV = ()=>{ const n = vendor.value.trim(), sv = vendorByName(n); saveVBox.hidden = !n || !!sv; if (sv && sv.contact && (!contact.value.trim() || contact.dataset.auto==='1')){ contact.value = sv.contact; contact.dataset.auto = '1'; } };
+  vendor.addEventListener('change', ()=>{ const x = poVendors().find(x=>x.name.toLowerCase()===vendor.value.trim().toLowerCase()); if (x && x.contact && (!contact.value.trim() || contact.dataset.auto==='1')){ contact.value = x.contact; contact.dataset.auto = '1'; } syncV(); });
+  vendor.addEventListener('input', syncV); contact.addEventListener('input', ()=>{ contact.dataset.auto = ''; }); syncV();
   const ref = h('input',{type:'text',value:P.ref||'',placeholder:'Optional',autocomplete:'off'});
   const date = h('input',{type:'date',value:P.date||localDay(nowIso())});
   const ship = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:num(P.shipping) ? String(P.shipping) : '',placeholder:'0'});
@@ -4578,23 +4614,25 @@ function openPurchaseForm(id, prefill){
       const showLt = ()=>{ lt.textContent = 'Line total '+money(poLineTotal(l)); };
       const sized = it ? isSized(it) : (l.cat==='sneakers' || l.cat==='clothing');
       const size = h('input',{type:'text',value:l.size||'',placeholder:'e.g. 10.5 or M (optional)',autocomplete:'off',autocapitalize:'characters'});
-      const cat = h('select',{}, CATS.map(([k,lab])=>h('option',{value:k},lab))); cat.value = l.cat||'other';
+      const cat = h('select',{}, CATS.map(([k,lab])=>h('option',{value:k},lab))); cat.value = catKey(l.cat||'other');
+      const tt = h('input',{type:'checkbox'}); tt.checked = !!l.tiktok; tt.addEventListener('change', ()=>{ l.tiktok = tt.checked; });
       const info = h('span',{class:'hint',style:'margin:-6px 0 10px;display:block'}, it ? fmtN(it.qty||0)+' on hand'+(showCost() ? ' · cost now '+money(it.cost||0)+' each' : '') : (l.name.trim() ? 'New item. Receiving this purchase adds it to your inventory.' : ''));
       pick.addEventListener('change', ()=>{
         const hit = byLabel.get(pick.value.trim());
-        if (hit){ l.itemId = hit.id; l.name = hit.name; l.sku = hit.sku; l.sizeType = isSized(hit) ? (hit.sizeType || (isApparel(hit) ? 'apparel' : 'mens')) : ''; l.cat = catKey(hit.category); if (!num(l.cost) && num(hit.cost) && showCost()) l.cost = round4(hit.cost); if (!isSized(hit)) l.size = ''; }
+        if (hit){ l.itemId = hit.id; l.name = hit.name; l.sku = hit.sku; l.sizeType = isSized(hit) ? (hit.sizeType || (isApparel(hit) ? 'apparel' : 'mens')) : ''; l.cat = catKey(hit.category); if (hit.tiktok) l.tiktok = true; if (!num(l.cost) && num(hit.cost) && showCost()) l.cost = round4(hit.cost); if (!isSized(hit)) l.size = ''; }
         else { l.itemId = ''; l.sku = ''; l.name = pick.value.trim(); l.sizeType = ''; }
         draw();
       });
       qty.addEventListener('input', ()=>{ l.qty = Math.max(0, int(qty.value)); showLt(); sum(); });
       cost.addEventListener('input', ()=>{ l.cost = round4(num(cost.value)); showLt(); sum(); });
       size.addEventListener('input', ()=>{ l.size = size.value.trim().toUpperCase().slice(0,8); });
-      cat.addEventListener('change', ()=>{ l.cat = cat.value; if (cat.value==='sneakers') l.sizeType = 'mens'; else if (cat.value==='clothing') l.sizeType = 'apparel'; else { l.sizeType = ''; l.size = ''; } draw(); });
+      cat.addEventListener('change', ()=>{ l.cat = cat.value; if (it) return; if (cat.value==='sneakers') l.sizeType = 'mens'; else if (cat.value==='clothing') l.sizeType = 'apparel'; else { l.sizeType = ''; l.size = ''; } draw(); });
       const rm = h('button',{class:'linkdanger',type:'button',style:'padding:0',onclick:()=>{ P.lines.splice(n,1); if (!P.lines.length) P.lines.push(blank()); draw(); }}, 'Remove');
       showLt();
       return h('div',{class:'cline poline'},
         field('Item', pick), info,
-        !it && l.name.trim() ? field('Category', cat) : null,
+        l.name.trim() ? field('Category', cat) : null,
+        l.name.trim() ? h('label',{class:'chk',style:'margin:-4px 0 10px'}, tt, h('span',{}, ' For TikTok')) : null,
         sized ? field('Size', size) : null,
         h('div',{class:'grid2'}, field('Quantity', qty), field('Cost each ($)', cost)),
         h('div',{style:'display:flex;justify-content:space-between;align-items:center'}, lt, rm));
@@ -4606,7 +4644,7 @@ function openPurchaseForm(id, prefill){
   const save = h('button',{class:'btn primary',type:'button'}, p0 ? 'Save changes' : 'Save purchase');
   save.addEventListener('click', async ()=>{
     err.textContent = '';
-    const lines = P.lines.filter(l=>l.name.trim() && int(l.qty)>0).map(l=>({itemId:l.itemId||'', name:l.name.trim(), sku:l.sku||'', size:l.size||'', sizeType:l.size ? (l.sizeType||'') : '', cat:l.cat||'other', qty:int(l.qty), cost:round4(num(l.cost)), in:!!l.in}));
+    const lines = P.lines.filter(l=>l.name.trim() && int(l.qty)>0).map(l=>({itemId:l.itemId||'', name:l.name.trim(), sku:l.sku||'', size:l.size||'', sizeType:l.size ? (l.sizeType||'') : '', cat:catKey(l.cat||'other'), tiktok:!!l.tiktok, qty:int(l.qty), cost:round4(num(l.cost)), in:!!l.in}));
     if (!lines.length){ err.textContent = 'Add at least one item with a quantity.'; return; }
     const data = {vendor:vendor.value.trim(), contact:contact.value.trim(), ref:ref.value.trim(), date:date.value || localDay(nowIso()), lines, shipping:round2(num(ship.value)), fees:round2(num(fees.value)), note:note.value.trim(), updatedAt:nowIso()};
     data.payments = p0 ? puPays(p0) : pay.entries((paidOn.value || localDay(nowIso()))+'T12:00', '');
@@ -4614,6 +4652,12 @@ function openPurchaseForm(id, prefill){
     if (!p0 && got > tot+0.005){ err.textContent = 'You entered '+money(got)+' paid, more than the '+money(tot)+' total. Lower an amount.'; return; }
     data.paid = got >= tot-0.005 && got > 0;
     save.disabled = true;
+    let sv = vendorByName(data.vendor);
+    if (!sv && data.vendor && !saveVBox.hidden && saveV.checked){
+      const vref = state.db.collection('vendors').doc(), vd = {name:data.vendor, contact:data.contact, note:'', at:nowIso(), updatedAt:nowIso()};
+      if (await write(()=>vref.set(vd))) sv = vUpsert(vref.id, vd);
+    }
+    data.vendorId = sv ? sv.id : '';
     let pid = id;
     if (!p0){
       Object.assign(data, {no:nextPoNo(), received:false, receivedAt:'', at:nowIso()});
@@ -4625,7 +4669,7 @@ function openPurchaseForm(id, prefill){
     openPurchase(pid);
   });
   poSheet(p0 ? 'Edit '+(p0.no||'purchase') : 'New purchase', h('div',{class:'poform'}, dlItems, dlVend,
-    field('Supplier', vendor), field('Supplier contact', contact),
+    field('Supplier', vendor), saveVBox, field('Supplier contact', contact),
     h('div',{class:'grid2'}, field('Date bought', date), field('Their invoice #', ref)),
     h('p',{class:'lbl',style:'margin:6px 0 8px'}, 'What you bought'),
     p0 && p0.received ? h('p',{class:'hint',style:'margin:0 0 10px;color:var(--q)'}, 'This purchase is already in your inventory. Changing it here does not change your stock.') : null,
@@ -4677,7 +4721,7 @@ function openPurchase(id){
     return ok;
   })}, 'Delete purchase');
   const lines = (p.lines||[]).map(l=>h('div',{class:'att',style:'cursor:default'},
-    h('span',{class:'attl'}, h('span',{}, lineName(l)), h('small',{}, [l.sku, fmtN(int(l.qty))+' × '+money(num(l.cost)), !l.itemId && !p.received ? 'new item' : ''].filter(Boolean).join(' · '))),
+    h('span',{class:'attl'}, h('span',{}, lineName(l)), h('small',{}, [l.sku, catLabel(l.cat||'other'), fmtN(int(l.qty))+' × '+money(num(l.cost)), !l.itemId && !p.received ? 'new item' : ''].filter(Boolean).join(' · ')), l.tiktok ? h('span',{class:'billbadges'}, ttBadge()) : null),
     h('span',{class:'attv'}, money(poLineTotal(l)))));
   const tl = (a,b,strong)=>h('div',{style:'display:flex;justify-content:space-between;padding:3px 0'+(strong ? ';font-weight:700;font-size:17px' : '')}, h('span',{}, a), h('span',{}, b));
   poSheet(p.no || 'Purchase', h('div',{},
@@ -4721,6 +4765,52 @@ function openPurchasePayment(id){
     h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>openPurchase(id)}, 'Back'), save)), {noFocus:true});
 }
 
+// Saved suppliers: add or edit one (prefill: name and contact of a supplier typed on purchases but not saved yet).
+function openVendorForm(id, prefill){
+  const v0 = id ? (state.vendors||[]).find(x=>x.id===id) : null; if (id && !v0) return;
+  const V = Object.assign({name:'', contact:'', note:''}, v0 || prefill || {});
+  const name = h('input',{type:'text',value:V.name||'',placeholder:'Supplier or plug name',autocomplete:'off'});
+  const contact = h('textarea',{rows:'3',placeholder:'Phone, email, address, Instagram…'}); contact.value = V.contact||'';
+  const note = h('textarea',{rows:'2',placeholder:'What you buy from them, terms… (optional)'}); note.value = V.note||'';
+  const err = h('p',{class:'err'});
+  const save = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+    const n = name.value.trim(); err.textContent = '';
+    if (!n){ err.textContent = 'Enter the supplier\'s name.'; return; }
+    const dup = vendorByName(n); if (dup && dup.id!==id){ err.textContent = n+' is already saved.'; return; }
+    save.disabled = true;
+    const data = {name:n, contact:contact.value.trim(), note:note.value.trim(), updatedAt:nowIso()};
+    let vid = id;
+    if (!v0){ data.at = nowIso(); const ref = state.db.collection('vendors').doc(); vid = ref.id; if (!await write(()=>ref.set(data))){ save.disabled = false; return; } }
+    else if (!await write(()=>state.db.doc('vendors/'+id).update(data))){ save.disabled = false; return; }
+    vUpsert(vid, data);
+    // Keep the name on earlier purchases from this supplier in step when it is renamed.
+    if (v0 && v0.name !== n) for (const p of (state.purchases||[]).filter(p=>p.vendorId===id || String(p.vendor||'').trim().toLowerCase()===String(v0.name||'').trim().toLowerCase())){ const u = {vendor:n, vendorId:id}; if (await write(()=>state.db.doc('purchases/'+p.id).update(u))) poUpsert(p.id, u); }
+    toast(v0 ? 'Supplier saved' : n+' saved as a supplier'); openVendor(vid);
+  }}, v0 ? 'Save changes' : 'Save supplier');
+  poSheet(v0 ? 'Edit supplier' : 'New supplier', h('div',{}, field('Name', name), field('Contact', contact), field('Notes', note), err,
+    h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>v0 ? openVendor(id) : closeSheet()}, 'Cancel'), save)));
+}
+function openVendor(id){
+  const v = (state.vendors||[]).find(x=>x.id===id); if (!v) return;
+  const k = String(v.name||'').trim().toLowerCase();
+  const mine = (state.purchases||[]).filter(p=>p.vendorId===id || String(p.vendor||'').trim().toLowerCase()===k).sort((a,b)=>poDay(b).localeCompare(poDay(a)));
+  const spent = round2(mine.reduce((a,p)=>a+poTotal(p),0)), owed = round2(mine.reduce((a,p)=>a+puBalance(p),0));
+  poSheet(v.name || 'Supplier', h('div',{},
+    v.contact ? h('p',{style:'margin:0 0 8px;white-space:pre-line'}, v.contact) : h('p',{class:'hint',style:'margin:0 0 8px'}, 'No contact details yet.'),
+    v.note ? h('p',{class:'hint',style:'margin:0 0 10px;white-space:pre-line'}, v.note) : null,
+    h('div',{class:'sum psum'}, stat(money(spent), 'bought in all'), stat(String(mine.length), 'purchases'), stat(money(owed), 'still owed')),
+    mine.length ? h('div',{class:'panel one',style:'padding:0 12px;margin:0 0 10px'}, mine.slice(0,20).map(p=>h('button',{class:'att',type:'button',onclick:()=>openPurchase(p.id)},
+      h('span',{class:'attl'}, h('span',{}, p.no||'Purchase'), h('small',{}, fmtDate(poDay(p)+'T12:00')+' · '+fmtN(poUnits(p))+' units')), h('span',{class:'attv'}, money(poTotal(p))), h('span',{class:'attc','aria-hidden':'true'},'›')))) : null,
+    h('div',{style:'display:grid;gap:8px;margin-top:10px'},
+      h('button',{class:'btn primary',type:'button',onclick:()=>openPurchaseForm(null, {vendor:v.name, contact:v.contact||''})}, 'New purchase from '+v.name),
+      h('button',{class:'btn',type:'button',onclick:()=>openVendorForm(id)}, 'Edit supplier'),
+      h('button',{class:'linkdanger',type:'button',onclick:()=>confirmSheet('Delete '+v.name+'?', 'The supplier is removed from your saved list. Purchases from them stay as they are.', 'Delete', async()=>{
+        const ok = await write(()=>state.db.doc('vendors/'+id).delete());
+        if (ok){ state.vendors = (state.vendors||[]).filter(x=>x.id!==id); toast('Supplier deleted'); setTimeout(renderPurchasesIfOpen, 0); }
+        return ok;
+      })}, 'Delete supplier'))), {noFocus:true});
+}
+
 function openReceivePurchase(id){
   const p = (state.purchases||[]).find(x=>x.id===id); if (!p) return;
   const todo = (p.lines||[]).filter(l=>!l.in && int(l.qty)>0);
@@ -4731,7 +4821,7 @@ function openReceivePurchase(id){
   const drawRows = ()=>rows.replaceChildren(...todo.map(l=>{
     const it = l.itemId ? state.items.find(i=>i.id===l.itemId) : null;
     return h('p',{style:'margin:0 0 8px'}, h('b',{}, '+'+fmtN(int(l.qty))+' '), lineName(l), h('span',{class:'hint',style:'display:block;margin:0'},
-      (it ? 'Adds to '+it.sku+' ('+fmtN(it.qty||0)+' on hand now)' : 'Creates a new item, marked Needs photo & price')+(showCost() ? ' · cost '+money(landed(l))+' each' : '')));
+      (it ? 'Adds to '+it.sku+' ('+fmtN(it.qty||0)+' on hand now)' : 'Creates a new '+catLabel(l.cat||'other')+' item, marked Needs photo & price')+(l.tiktok ? ' · for TikTok' : '')+(showCost() ? ' · cost '+money(landed(l))+' each' : '')));
   }));
   spread.addEventListener('change', drawRows); drawRows();
   const err = h('p',{class:'err'});
@@ -4752,6 +4842,7 @@ function openReceivePurchase(id){
       if (base){
         const upd = {qty:(base.qty||0)+q, updatedAt:nowIso()};
         if (c>0) upd.cost = avgCost(base, q, c);
+        if (l.tiktok && !base.tiktok) upd.tiktok = true;
         if (isSized(base) && l.size){ const m = sizeMapOf(base); m[l.size] = (m[l.size]||0)+q; delete m.Unsized; upd.sizes = m; }
         ok = await write(()=>state.db.doc('items/'+base.id).update(upd));
         if (ok) running[base.id] = Object.assign({}, base, upd);
@@ -4759,7 +4850,7 @@ function openReceivePurchase(id){
         const t = nowIso(), ref = state.db.collection('items').doc(), sku = freshSku(), sz = (l.cat==='sneakers' || l.cat==='clothing');
         ok = await write(()=>ref.set({sku, name:l.name, category:catLabel(l.cat||'other'), qty:q, cost:c, price:0, priceMedium:null, priceLarge:null, tiers:[], caseQty:null, location:'',
           notes:[p.vendor ? 'From '+p.vendor : '', p.no ? p.no : ''].filter(Boolean).join(' · '), queued:false, photoId:'', sizes:sz && l.size ? {[l.size]:q} : (sz ? {} : null), sizeType:sz ? (l.cat==='clothing' ? 'apparel' : (l.sizeType||'mens')) : null,
-          styleCode:'', source:'invoice', createdAt:t, updatedAt:t}));
+          styleCode:'', source:'invoice', tiktok:!!l.tiktok, createdAt:t, updatedAt:t}));
         if (ok){ l.itemId = ref.id; l.sku = sku; running[ref.id] = {id:ref.id, qty:q, cost:c, category:catLabel(l.cat||'other'), sizes:sz && l.size ? {[l.size]:q} : null}; }
       }
       if (!ok){ failed = true; break; }
@@ -4986,7 +5077,7 @@ function itemRow(i){
       h('div',{class:'main'},
         h('div',{class:'name'}, i.name),
         h('div',{class:'meta'}, h('span',{class:'sku'}, i.sku), i.location ? h('span',{}, 'Bin '+i.location) : null, h('span',{}, catLabel(i.category))),
-        h('div',{class:'meta'}, badge, needsSetup(i) ? h('span',{class:'badge b-q'}, setupLabel(i)) : null, (showCost() && i.cost) ? h('span',{}, 'cost '+money(i.cost)) : null),
+        h('div',{class:'meta'}, badge, i.tiktok ? ttBadge() : null, needsSetup(i) ? h('span',{class:'badge b-q'}, setupLabel(i)) : null, (showCost() && i.cost) ? h('span',{}, 'cost '+money(i.cost)) : null),
         i.notes ? h('div',{class:'meta'}, i.notes) : null,
         sizeLine(i)),
       h('div',{class:'qtile'}, h('b',{style:'font-size:'+(fmtN(i.qty).length>=7?14:fmtN(i.qty).length>=5?18:26)+'px'}, fmtN(i.qty)), h('span',{},'on hand'))),
@@ -5012,6 +5103,7 @@ function renderInventory(){
   host.append(h('div',{class:'chips'}, [['all','All categories',items.length]].concat(CATS.map(([k,l])=>[k,l,items.filter(i=>catKey(i.category)===k).length])).map(([k,l,n])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.cat===k),onclick:()=>{ state.cat = k; renderList(); }}, l+' '+n))));
   const chips = [['all','All',cnt.all],['in','In stock',cnt.in],['q','Queued',cnt.q],['out','Sold out',cnt.out]];
   const nSetup = items.filter(needsSetup).length; if (nSetup) chips.push(['setup','Needs photo & price',nSetup]);
+  const nTT = items.filter(i=>i.tiktok).length; if (nTT || state.filter==='tiktok') chips.push(['tiktok','For TikTok',nTT]);
   host.append(h('div',{class:'chips'}, chips.map(([k,l,n])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.filter===k),onclick:()=>{ state.filter = k; renderList(); }}, l+' '+n))));
   if (items.some(isSneaker)){
     const sn = items.filter(isSneaker); const tcount = k=>sn.filter(i=>(SIZE_SETS[i.sizeType] ? i.sizeType : 'mens')===k).length;
@@ -5029,6 +5121,7 @@ function renderInventory(){
     if (state.filter==='q' && !(i.queued && i.qty>0)) return false;
     if (state.filter==='out' && i.qty>0) return false;
     if (state.filter==='setup' && !needsSetup(i)) return false;
+    if (state.filter==='tiktok' && !i.tiktok) return false;
     if (state.stype!=='all'){ if (!isSneaker(i) || (SIZE_SETS[i.sizeType] ? i.sizeType : 'mens')!==state.stype) return false; if (state.ssize!=='all' && !(sizeMapOf(i)[state.ssize]>0)) return false; }
     return !q || [i.sku,i.name,i.location,i.category,catLabel(i.category),i.notes].some(v=>String(v||'').toLowerCase().includes(q));
   }).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));

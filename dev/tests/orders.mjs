@@ -2,6 +2,8 @@
 // Run against the local server (node dev/server.mjs): node dev/tests/orders.mjs
 import {browser, context, page, SITE} from './helpers.mjs';
 
+import {execFileSync as runq} from 'node:child_process';
+const psqlq = q => runq('su', ['postgres', '-c', `psql -qtA -d ${process.env.DEV_DB || 'stockroom_dev'} -c "${q}"`]).toString().trim();
 const results = [], errs = [];
 const check = (ok, msg) => { results.push((ok ? 'PASS ' : 'FAIL ') + msg); };
 const run = Date.now().toString(36);
@@ -226,11 +228,26 @@ try {
   await D.goto(SITE); await D.getByLabel('Email').fill(`orders-${run}@shop.test`); await D.getByLabel('Password').fill('correct-horse-9');
   await D.getByRole('button', {name:'Sign in'}).last().click(); await D.locator('#status.live').waitFor({timeout:10000});
   await D.getByRole('tab', {name:'Orders'}).click(); await D.waitForTimeout(300); await D.screenshot({path:'/tmp/stockroom-orders-desk.png'});
+
+  // Two devices selling at the same moment: stock changes in one step in the database, and invoice numbers are
+  // handed out once, so neither sale's change is lost and no two invoices share a number.
+  await P.evaluate(async () => { const db = await window.claude.use('db'); await db.doc('items/race1').set({sku:'RACE-1', name:'Race item', category:'Other products', qty:5, cost:1, price:2, tiers:[], createdAt:new Date().toISOString()}); });
+  await D.waitForTimeout(500);
+  const sell = (pg, n) => pg.evaluate(async n => { const db = await window.claude.use('db'); try { await db.takeStock([{id:'race1', qty:n, size:''}]); return 'ok'; } catch(e){ return e.code + ': ' + e.message; } }, n);
+  const both = await Promise.all([sell(P, 2), sell(D, 2)]); await P.waitForTimeout(600);
+  const qtyNow = () => P.evaluate(async () => { const db = await window.claude.use('db'); return (await db.doc('items/race1').get()).data().qty; });
+  const q1 = await qtyNow(), dbq = +psqlq("select data->>'qty' from public.docs where coll = 'items' and id = 'race1' order by updated_at desc limit 1");
+  check(both.every(r => r === 'ok') && dbq === 1 && q1 === 1, 'two sales at once both come off the stock (' + both.join(', ') + '; saved ' + dbq + ', page shows ' + q1 + ')');
+  const over = await Promise.all([sell(P, 1), sell(D, 1)]); await P.waitForTimeout(600);
+  check(over.filter(r => r === 'ok').length === 1 && over.some(r => /^stock: Only 0 of RACE-1 in stock/.test(r)) && +psqlq("select data->>'qty' from public.docs where coll = 'items' and id = 'race1' order by updated_at desc limit 1") === 0, 'when both want the last one, one sale is refused (' + over.join(', ') + ')');
+  const nos = await Promise.all([P, D, P, D].map(pg => pg.evaluate(async () => (await window.claude.use('db')).nextInvoiceNo())));
+  check(new Set(nos).size === 4 && nos.every(n => /^INV-\d{4,}$/.test(n)), 'invoice numbers asked for at once are all different (' + nos.join(', ') + ')');
 } catch(e){
   results.push('FAIL test crashed: ' + (e && e.stack || e));
   let i = 0; for (const c of b.contexts()) for (const pg of c.pages()) await pg.screenshot({path:'/tmp/stockroom-orders-crash-' + (i++) + '.png'}).catch(() => {});
 } finally { await b.close(); }
-check(!errs.length, 'no page errors' + (errs.length ? ':\n  ' + errs.join('\n  ') : ''));
+const real = errs.filter(e => !/rpc\/stock_take .*Only 0 of RACE-1/.test(e));   // the refused sale above
+check(!real.length, 'no page errors' + (real.length ? ':\n  ' + real.join('\n  ') : ''));
 console.log(results.join('\n'));
 const failed = results.filter(r => r.startsWith('FAIL')).length;
 console.log(failed + ' failed of ' + results.length);

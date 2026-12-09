@@ -736,6 +736,7 @@ async function write(fn){
     try { await fn(); return true; }
     catch(e){
       if (e && e.code==='unavailable' && attempt===0){ await new Promise(r=>setTimeout(r, 400+Math.random()*600)); continue; }
+      if (e && e.code==='stock'){ toast(e.message + ' Someone may have just sold it, so the sale was not saved.'); return false; }
       if (e && e.code==='quota_exceeded') toast('Storage is full. Delete old records, then try again.');
       else toast('Could not save. Check your connection and try again.');
       return false;
@@ -1239,6 +1240,12 @@ function invMeta(key){ return state.invoices.find(x=>x.id===key) || {}; }
 // Only http(s) links are used, so nothing else can end up behind a "Pay now" button.
 function safeLink(v){ const t = String(v||'').trim(); if (!t) return ''; try { const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : 'https://'+t); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : ''; } catch(e){ return ''; } }
 function payLinkOf(key){ return safeLink(invMeta(key).payLink) || safeLink(state.payLinkDefault); }
+// Stock and invoice numbers change in the database in one step (stock_take, next_invoice_no), so two people
+// selling at once can't lose a stock change or get the same invoice number. takeKey is the size to take from:
+// '' for an item without sizes, or for "Unsized" units that are not kept as their own size.
+const takeKey = (it, sz) => (!isSized(it) || !sz || (sz==='Unsized' && !(it.sizes && Object.prototype.hasOwnProperty.call(it.sizes,'Unsized')))) ? '' : sz;
+const takeStock = takes => { const t = takes.filter(x=>x.qty); return t.length ? state.db.takeStock(t) : Promise.resolve(); };
+const newInvoiceNo = () => state.db.nextInvoiceNo ? state.db.nextInvoiceNo() : Promise.resolve(nextInvoiceNo());
 function nextInvoiceNo(){ let max = 0; for (const s of state.sales){ const m = /^INV-(\d+)$/.exec(s.invoiceNo||''); if (m) max = Math.max(max, +m[1]); } return 'INV-'+String(max+1).padStart(4,'0'); }
 function invoicesFor(cid){
   const map = new Map();
@@ -1572,8 +1579,9 @@ function openInvoiceEdit(key){
       perItem.set(id, (perItem.get(id)||0)+n); }
     for (const [id,n] of perItem){ const it = state.items.find(i=>i.id===id); if (n>0 && n>(it.qty||0)){ err.textContent = 'Only '+(it.qty||0)+' more of '+it.sku+' in stock.'; return; } }
     btn.disabled = true;
-    const oldSub = round2(orig.reduce((a,s)=>a+(s.total||0),0)), sub = newSub();
+    const oldSub = round2(orig.reduce((a,s)=>a+(s.total||0),0)), sub = newSub(); let took = false;
     const ok = await write(async()=>{
+      if (!took){ await takeStock([...delta].map(([k,n])=>{ const [id,sz] = k.split('|'); return {id, qty:n, size:takeKey(state.items.find(i=>i.id===id), sz)}; })); took = true; }
       for (const r of rows){
         if (r.del){ await state.db.doc('sales/'+r.s.id).delete(); continue; }
         const q = int(r.qty), p = round4(num(r.price));
@@ -1585,13 +1593,6 @@ function openInvoiceEdit(key){
         if (l.custom){ await state.db.collection('sales').doc().set(Object.assign({itemId:'', sku:'CUSTOM', name:l.name.trim(), qty:q, size:'', sizeType:'', unitPrice:p, unitCost:round4(num(l.cost)), total:round2(q*p), custom:true}, base)); continue; }
         const it = state.items.find(i=>i.id===l.itemId); const sz = isSized(it) && l.size!=='Unsized' ? l.size : '';
         await state.db.collection('sales').doc().set(Object.assign({itemId:it.id, sku:it.sku, name:it.name, qty:q, size:sz, sizeType:sz ? (it.sizeType||'') : '', unitPrice:p, unitCost:it.cost||0, total:round2(q*p)}, base));
-      }
-      for (const [id,n] of perItem){
-        if (!n) continue;
-        const it = state.items.find(i=>i.id===id); const left = (it.qty||0)-n;
-        const upd = {qty:left, queued:left>0 ? !!it.queued : false, updatedAt:nowIso()};
-        if (isSized(it)){ const m = Object.assign({}, sizeMapOf(it)); for (const [k,d] of delta){ const [kid,sz] = k.split('|'); if (kid!==id) continue; m[sz] = (m[sz]||0)-d; if (m[sz]<=0) delete m[sz]; } upd.sizes = m; }
-        await state.db.doc('items/'+id).update(upd);
       }
       if (first.customerId && state.settingsSaved && state.customers.some(c=>c.id===first.customerId)) await state.db.doc('customers/'+first.customerId).update({bracket:bracketOf(Math.max(0, spentBy(first.customerId)-oldSub+sub), state.settings.medium, state.settings.large)});
     });
@@ -3903,27 +3904,26 @@ function cartPanel(withTitle){
     }
     for (const [id,q] of need){ const it = state.items.find(i=>i.id===id); if (q > (it.qty||0)){ err.textContent = 'Only '+(it.qty||0)+' of '+it.sku+' in stock.'; return; } }
     for (const [k,q] of needSz){ const [id,sz] = k.split('|'); const it = state.items.find(i=>i.id===id); const have = sizeMapOf(it)[sz]||0; if (q > have){ err.textContent = 'Only '+have+' left in size '+sz+' of '+it.sku+'.'; return; } }
-    btn.disabled = true; let invNo = '', grand = 0;
+    btn.disabled = true; let invNo = '', grand = 0, took = false, cref = null;
     const ok = await write(async()=>{
+      // Stock first: if someone else just sold the last ones, nothing is saved. Each step is done once, even
+      // when a dropped connection makes write() try again.
+      if (!took){ await takeStock(C.lines.filter(ln=>!ln.custom).map(ln=>{ const cur = state.items.find(i=>i.id===ln.id); return {id:cur.id, qty:int(ln.qty), size:takeKey(cur, ln.size)}; })); took = true; }
+      grand = 0;
       let customerId = sel.value, customerName = '';
       if (sel.value==='__new'){
-        const cref = state.db.collection('customers').doc(); customerName = newName.value.trim();
-        await cref.set({name:customerName, type:newType.value, handle:newHandle.value.trim(), phone:'', email:'', addresses:[], address:'', notes:'', createdAt:nowIso()});
+        customerName = newName.value.trim();
+        if (!cref){ const r = state.db.collection('customers').doc(); await r.set({name:customerName, type:newType.value, handle:newHandle.value.trim(), phone:'', email:'', addresses:[], address:'', notes:'', createdAt:nowIso()}); cref = r; }
         customerId = cref.id;
       } else { const c = state.customers.find(x=>x.id===customerId); customerName = c ? c.name : ''; }
-      invNo = nextInvoiceNo(); const baseSpent = sel.value==='__new' ? 0 : spentBy(customerId); const at = atForDay(C.date);
+      if (!invNo) invNo = await newInvoiceNo(); const baseSpent = sel.value==='__new' ? 0 : spentBy(customerId); const at = atForDay(C.date);
       const carry = sel.value!=='__new' && carryOn() && openBefore(customerId, null, '').length > 0;
-      const maps = new Map(), lefts = new Map();
       for (const ln of C.lines){
         if (ln.custom){ const q = int(ln.qty), p = round4(num(ln.priceVal)); await state.db.collection('sales').doc().set({itemId:'', sku:'CUSTOM', name:ln.name.trim(), qty:q, size:'', sizeType:'', unitPrice:p, unitCost:round4(num(ln.cost)), total:round2(q*p), customerId, customerName, invoiceNo:invNo, note:'', custom:true, at}); grand += round2(q*p); continue; }
         const cur = state.items.find(i=>i.id===ln.id); const sn = isSized(cur); const q = int(ln.qty); const p = round4(cartPrice(ln));
         await state.db.collection('sales').doc().set({itemId:cur.id, sku:cur.sku, name:cur.name, qty:q, size:(sn && ln.size!=='Unsized') ? ln.size : '', sizeType:(sn && ln.size!=='Unsized') ? (cur.sizeType||'') : '', unitPrice:p, unitCost:cur.cost||0, total:round2(q*p), customerId, customerName, invoiceNo:invNo, note:'', at});
         grand += round2(q*p);
-        if (!lefts.has(cur.id)) lefts.set(cur.id, cur.qty||0);
-        lefts.set(cur.id, lefts.get(cur.id)-q);
-        if (sn){ if (!maps.has(cur.id)) maps.set(cur.id, Object.assign({}, sizeMapOf(cur))); const m = maps.get(cur.id); m[ln.size] = (m[ln.size]||0)-q; if (m[ln.size]<=0) delete m[ln.size]; }
       }
-      for (const [id,left] of lefts){ const cur = state.items.find(i=>i.id===id); const upd = {qty:left, queued:left>0 ? !!cur.queued : false, updatedAt:nowIso()}; if (maps.has(id)) upd.sizes = maps.get(id); await state.db.doc('items/'+id).update(upd); }
       if (state.settingsSaved) await state.db.doc('customers/'+customerId).update({bracket:bracketOf(baseSpent+round2(grand), state.settings.medium, state.settings.large)});
       const sh = round2(num(ship.value)), nt = note.value.trim();
       if (sh>0 || nt || carry) await saveInvoiceMeta(invNo, Object.assign({shipping:sh, note:nt}, carry ? {carry:true} : {}));
@@ -4934,24 +4934,20 @@ function openSell(id){
     if (q > (cur.qty||0)){ err.textContent = 'Only '+(cur.qty||0)+' in stock.'; return; }
     if (sn && q > (curMap[szKey]||0)){ err.textContent = 'Only '+(curMap[szKey]||0)+' left in size '+szKey+'.'; return; }
     if (sel.value==='__new' && !newName.value.trim()){ err.textContent = 'Enter the customer name.'; newName.focus(); return; }
-    btn.disabled = true;
+    btn.disabled = true; let took = false, cref = null; invNo = '';
     const ok = await write(async()=>{
+      if (!took){ await takeStock([{id, qty:q, size:sn ? takeKey(cur, szKey) : ''}]); took = true; }
       let customerId = null, customerName = '';
       if (sel.value==='__new'){
-        const cref = state.db.collection('customers').doc();
         customerName = newName.value.trim();
-        await cref.set({name:customerName, type:newType.value, handle:newHandle.value.trim(), phone:'', email:'', addresses:[], address:'', notes:'', createdAt:nowIso()});
+        if (!cref){ const r = state.db.collection('customers').doc(); await r.set({name:customerName, type:newType.value, handle:newHandle.value.trim(), phone:'', email:'', addresses:[], address:'', notes:'', createdAt:nowIso()}); cref = r; }
         customerId = cref.id;
       } else if (sel.value){
         customerId = sel.value; const c = state.customers.find(x=>x.id===customerId); customerName = c ? c.name : '';
       }
-      invNo = (customerId && sel.value!=='__new' && invSel.value && invSel.value!=='__new') ? invSel.value : nextInvoiceNo();
+      if (!invNo) invNo = (customerId && sel.value!=='__new' && invSel.value && invSel.value!=='__new') ? invSel.value : await newInvoiceNo();
       const baseSpent = (customerId && sel.value!=='__new') ? spentBy(customerId) : 0;
-      const left = (cur.qty||0) - q;
       await state.db.collection('sales').doc().set({itemId:id, sku:cur.sku, name:cur.name, qty:q, size:(sn && szKey!=='Unsized') ? szKey : '', sizeType:(sn && szKey!=='Unsized') ? (cur.sizeType||'') : '', unitPrice:p, unitCost:cur.cost||0, total:round2(q*p), customerId, customerName, invoiceNo:invNo, note:note.value.trim(), at:nowIso()});
-      const itemUpd = {qty:left, queued:left>0 ? !!cur.queued : false, updatedAt:nowIso()};
-      if (sn){ curMap[szKey] = (curMap[szKey]||0)-q; if (curMap[szKey]<=0) delete curMap[szKey]; itemUpd.sizes = curMap; }
-      await state.db.doc('items/'+id).update(itemUpd);
       if (customerId && state.settingsSaved) await state.db.doc('customers/'+customerId).update({bracket:bracketOf(baseSpent+round2(q*p), state.settings.medium, state.settings.large)});
     });
     if (ok){ const hasCust = !!sel.value; closeSheet(); toast('Sold '+q+' × '+cur.sku+(sn && szKey!=='Unsized' ? ' size '+szKey : '')+' for '+money(q*p)); if (hasCust) setTimeout(()=>openInvoice(invNo), 250); } else btn.disabled = false;
@@ -5766,19 +5762,17 @@ const OP_WRITE = {
         confirm:'Create invoice'};
     },
     async run(p){
-      let invNo = '';
+      let invNo = '', took = false, made = '';
       const ok = await write(async()=>{
-        let customerId = p.cust ? p.cust.id : '', customerName = p.cust ? p.cust.name : p.newName;
-        if (!p.cust){ const ref = state.db.collection('customers').doc(); await ref.set({name:p.newName, type:'', handle:'', phone:'', email:'', addresses:[], address:'', notes:'', createdAt:nowIso()}); customerId = ref.id; }
-        invNo = nextInvoiceNo(); const at = atForDay(p.day); const lefts = new Map(), maps = new Map();
+        let customerId = p.cust ? p.cust.id : made, customerName = p.cust ? p.cust.name : p.newName;
+        if (!p.cust && !made){ const ref = state.db.collection('customers').doc(); await ref.set({name:p.newName, type:'', handle:'', phone:'', email:'', addresses:[], address:'', notes:'', createdAt:nowIso()}); customerId = made = ref.id; }
+        if (!took){ await takeStock(p.lines.filter(l=>!l.custom).map(l=>{ const cur = state.items.find(i=>i.id===l.it.id); return {id:cur.id, qty:l.qty, size:takeKey(cur, l.size)}; })); took = true; }
+        if (!invNo) invNo = await newInvoiceNo(); const at = atForDay(p.day);
         for (const l of p.lines){
           if (l.custom){ await state.db.collection('sales').doc().set({itemId:'', sku:'CUSTOM', name:l.name, qty:l.qty, size:'', sizeType:'', unitPrice:l.price, unitCost:0, total:round2(l.qty*l.price), customerId, customerName, invoiceNo:invNo, note:'', custom:true, at}); continue; }
           const cur = state.items.find(i=>i.id===l.it.id); const sn = isSized(cur);
           await state.db.collection('sales').doc().set({itemId:cur.id, sku:cur.sku, name:cur.name, qty:l.qty, size:(sn && l.size!=='Unsized') ? l.size : '', sizeType:(sn && l.size!=='Unsized') ? (cur.sizeType||'') : '', unitPrice:l.price, unitCost:cur.cost||0, total:round2(l.qty*l.price), customerId, customerName, invoiceNo:invNo, note:'', at});
-          if (!lefts.has(cur.id)) lefts.set(cur.id, cur.qty||0); lefts.set(cur.id, lefts.get(cur.id)-l.qty);
-          if (sn){ if (!maps.has(cur.id)) maps.set(cur.id, Object.assign({}, sizeMapOf(cur))); const m = maps.get(cur.id); m[l.size] = (m[l.size]||0)-l.qty; if (m[l.size]<=0) delete m[l.size]; }
         }
-        for (const [id,left] of lefts){ const cur = state.items.find(i=>i.id===id); const upd = {qty:left, queued:left>0 ? !!cur.queued : false, updatedAt:nowIso()}; if (maps.has(id)) upd.sizes = maps.get(id); await state.db.doc('items/'+id).update(upd); }
         if (p.ship>0 || p.note) await saveInvoiceMeta(invNo, {shipping:p.ship, note:p.note});
       });
       return ok ? {done:true, invoice_no:invNo, total:p.total, open:invNo} : {done:false, error:'Could not save the invoice.'};

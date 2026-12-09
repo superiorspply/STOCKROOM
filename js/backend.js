@@ -16,6 +16,15 @@ const LS_TIKTOK = 'stockroom_tiktok';
   history.replaceState(null, '', location.origin + location.pathname + location.hash);
 })();
 
+// Stripe Checkout sends people back with ?billing=done or ?billing=cancel.
+const BILLING_RETURN = (function(){
+  const v = new URLSearchParams(location.search).get('billing') || '';
+  if (!v) return '';
+  const q = new URLSearchParams(location.search); q.delete('billing');
+  history.replaceState(null, '', location.origin + location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+  return v === 'done' || v === 'cancel' ? v : '';
+})();
+
 const ROLES = {
   owner:  {label:'Owner',  note:'Everything, including the team and company settings.'},
   admin:  {label:'Admin',  note:'Everything except changing other admins.'},
@@ -522,6 +531,11 @@ const css = `
 .acct .logo-row img{width:56px;height:56px;border-radius:14px;object-fit:cover;background:#000}
 #supportBar{position:sticky;top:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:10px;background:var(--accent,#e5192b);color:#fff;font-size:13px;font-weight:600;padding:calc(6px + env(safe-area-inset-top,0px)) 12px 6px}
 #supportBar button{background:rgba(0,0,0,.28);color:#fff;border:0;border-radius:999px;padding:4px 12px;font-weight:600;font-size:12.5px;cursor:pointer}
+#billBar{position:sticky;top:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:10px;background:#b45309;color:#fff;font-size:13px;font-weight:600;padding:calc(6px + env(safe-area-inset-top,0px)) 12px 6px}
+#billBar button{background:rgba(0,0,0,.28);color:#fff;border:0;border-radius:999px;padding:4px 12px;font-weight:600;font-size:12.5px;cursor:pointer}
+#gate .gprice{font-size:34px;font-weight:800;margin:4px 0 2px}
+#gate .gprice small{font-size:15px;font-weight:600;color:var(--muted,#9a9aa6)}
+#gate .gperks{margin:10px 0 14px;padding-left:18px;font-size:14px;line-height:1.55}
 #supportFrame{position:fixed;inset:0;border:3px solid var(--accent,#e5192b);pointer-events:none;z-index:70}
 #gate .gsearch{width:100%;padding:11px 13px;border:1px solid var(--line,#27272e);border-radius:14px;background:#0b0b0d;color:inherit;font-size:16px;margin:0 0 10px}
 #gate .gsec{font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#9a9aa6);margin:16px 0 8px}
@@ -728,10 +742,16 @@ async function afterSignIn(){
   const pick = list.find(x => x.company.id === last) || (list.length === 1 && !S.isSupport ? list[0] : null);
   if (pick) enter(pick); else showPicker();
 }
-function enter(mb){
+async function enter(mb){
   if (S.company){ location.reload(); return; }   // switching company: start fresh
+  if (!mb.support && !(await billingAllows(mb))) return;
   S.company = mb.company; S.role = mb.role; S.support = !!mb.support;
   closeGate();
+  if (S.billing && S.billing.status === 'past_due' && !S.billing.comped){
+    document.body.prepend(h('div', {id:'billBar', role:'status'}, 'Your last payment didn\u2019t go through.',
+      (mb.role === 'owner' || mb.role === 'admin') && S.billing.has_customer
+        ? h('button', {type:'button', onclick:e => openBillingPortal(mb.company.id, e.currentTarget)}, 'Update card') : null));
+  }
   if (S.support){
     document.body.prepend(h('div', {id:'supportBar', role:'status'}, 'Support mode \u00b7 ' + mb.company.name,
       h('button', {type:'button', onclick:() => { lsSet(LS_COMPANY, ''); location.replace(siteUrl()); }}, 'Exit')));
@@ -740,6 +760,75 @@ function enter(mb){
   applyBrand();
   resolveReady();
 }
+/* ---------- billing (the paywall) ---------- */
+// The database decides who has paid (company_paid); this only shows the right screen. If the status can't be read
+// (billing not set up yet, or offline) the app opens as before and the database still keeps unpaid data locked.
+async function billingStatus(cid){
+  const {data, error} = await sb.rpc('billing_status', {cid});
+  return !error && data && data[0] ? data[0] : null;
+}
+async function billingCall(action, cid){
+  const {data, error} = await sb.functions.invoke('billing', {body:{action, company_id:cid}});
+  if (error){
+    let msg = '';
+    try { msg = (await error.context.json()).error; } catch(e){}
+    throw new Error(msg || (/Failed to send|fetch/i.test(error.message) ? 'Billing is not set up yet, or you are offline.' : error.message));
+  }
+  return data;
+}
+async function openBillingPortal(cid, btn){
+  const go = async () => { location.assign((await billingCall('portal', cid)).url); };
+  try { if (btn) await busy(btn, go); else await go(); } catch(e){ alert(e.message); }
+}
+async function billingAllows(mb){
+  let st = await billingStatus(mb.company.id);
+  if (st && !st.paid && BILLING_RETURN === 'done'){
+    // Back from Stripe: the webhook may still be on its way, so ask Stripe directly and wait a little.
+    gate(h('div', {class:'gcard'}, h('h2', {}, 'Finishing up\u2026'), h('p', {}, 'Confirming your subscription with Stripe.')));
+    for (let i = 0; i < 8 && st && !st.paid; i++){
+      try { await billingCall('refresh', mb.company.id); } catch(e){}
+      st = await billingStatus(mb.company.id);
+      if (!st || st.paid) break;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+  S.billing = st;
+  if (!st || st.paid) return true;
+  showPaywall(mb, st);
+  return false;
+}
+function showPaywall(mb, st){
+  const manager = mb.role === 'owner' || mb.role === 'admin';
+  const ended = st.status !== 'none';
+  const m = msgEl();
+  if (BILLING_RETURN === 'cancel') say(m, 'Checkout was cancelled. Nothing was charged.');
+  else if (BILLING_RETURN === 'done') say(m, 'We haven\u2019t heard from Stripe yet. If you finished paying, wait a minute and refresh.', 'bad');
+  const go = h('button', {class:'btn primary', type:'button', onclick: async () => {
+    await busy(go, async () => {
+      try {
+        const r = await billingCall('checkout', mb.company.id);
+        if (r.already){ location.reload(); return; }
+        location.assign(r.url);
+      } catch(e){ say(m, e.message, 'bad'); }
+    });
+  }}, 'Subscribe for $100 a month');
+  gate(h('div', {class:'gcard'},
+    h('h2', {}, ended ? 'Your Stockroom subscription has ended' : 'Start using Stockroom'),
+    h('p', {}, ended ? mb.company.name + '\u2019s data is safe. Subscribe again to open it.' : 'Run ' + mb.company.name + '\u2019s inventory, orders and sales in one place.'),
+    h('div', {class:'gprice'}, '$100', h('small', {}, ' / month')),
+    h('p', {class:'hint', style:'margin:0'}, 'Billed monthly through Stripe. Cancel any time from Account → Billing.'),
+    h('ul', {class:'gperks'},
+      h('li', {}, 'Inventory with photos, sizes, barcodes and labels'),
+      h('li', {}, 'Customers, invoices, payments and shipping'),
+      h('li', {}, 'Sales reports and dead-stock list'),
+      h('li', {}, 'Your whole team, with their own logins')),
+    manager ? go : h('p', {}, 'Ask the owner of ', h('b', {}, mb.company.name), ' to set up billing.'),
+    m,
+    manager && st.has_customer ? h('button', {class:'glink', type:'button', onclick:e => openBillingPortal(mb.company.id, e.currentTarget)}, 'Billing history and receipts') : null,
+    S.memberships.length > 1 || S.isSupport ? h('button', {class:'glink', type:'button', style:'display:block', onclick:showPicker}, 'Switch company') : null,
+    h('button', {class:'glink', type:'button', style:'display:block', onclick:signOut}, 'Sign out (' + (S.user.email || '') + ')')));
+}
+
 function applyBrand(){
   const name = S.brand(), logo = S.logo();
   document.title = name + ' x Stockroom';
@@ -803,6 +892,18 @@ async function openAccount(){
       }}, name, h('button', {class:'btn', type:'submit'}, 'Save name')));
   } else {
     parts.push(h('p', {}, h('b', {}, S.company.name), ' · you are ', ROLES[S.role].label));
+  }
+
+  // Billing
+  if (isManager() && !S.support && S.billing){
+    const b = S.billing, day = d => d ? new Date(d).toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'}) : '';
+    const line = b.comped ? 'Free plan.'
+      : b.status === 'trialing' ? 'Free trial' + (b.trial_end ? ' until ' + day(b.trial_end) : '') + ', then $100/month.' + (b.cancel_at_period_end ? ' Set to cancel.' : '')
+      : b.status === 'active' ? '$100/month' + (b.period_end ? (b.cancel_at_period_end ? ', ends ' : ', renews ') + day(b.period_end) : '') + '.'
+      : b.status === 'past_due' ? 'Your last payment didn\u2019t go through. Update your card to keep using Stockroom.'
+      : 'Status: ' + b.status + '.';
+    parts.push(h('div', {class:'sec'}, 'Billing'), h('p', {style:'margin:0 0 8px;font-size:14px'}, line),
+      b.has_customer && !b.comped ? h('button', {class:'btn', type:'button', onclick:e => openBillingPortal(S.company.id, e.currentTarget)}, 'Manage billing') : null);
   }
 
   // Team
@@ -933,7 +1034,19 @@ async function openAccount(){
             msg.textContent = e2 ? err(e2) : 'Saved';
           }}, 'Save')), msg);
     });
-    parts.push(h('div', {class:'sec'}, 'Support tools'), scanBox, opBox, ttBox,
+    const billBox = h('div', {});
+    billingStatus(S.company.id).then(st => {
+      if (!st){ billBox.replaceChildren(h('p', {class:'hint'}, 'Billing is not set up in the database yet.')); return; }
+      const on = h('input', {type:'checkbox'}); on.checked = st.comped;
+      const msg = h('span', {class:'hint', style:'margin:0'});
+      billBox.replaceChildren(
+        h('div', {class:'linkbox'}, h('label', {class:'chk', style:'flex:1'}, on, h('span', {}, 'Free (no billing) for ' + S.company.name + ' \u00b7 Stripe: ' + st.status)),
+          h('button', {type:'button', class:'btn', onclick: async () => {
+            const {error:e2} = await sb.rpc('support_set_billing', {cid:S.company.id, free:on.checked});
+            msg.textContent = e2 ? err(e2) : 'Saved';
+          }}, 'Save')), msg);
+    });
+    parts.push(h('div', {class:'sec'}, 'Support tools'), billBox, scanBox, opBox, ttBox,
       h('p', {class:'hint', style:'margin:0 0 8px'}, 'One file with every company\u2019s items, customers, sales, invoices, employees, shifts, settings and team list. Photos stay stored online; the file keeps their links.'),
       go, status);
   }

@@ -27,6 +27,9 @@ insert into auth.users values
  ('00000000-0000-0000-0000-0000000000a1', 'staff@a.com'), ('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com'),
  ('00000000-0000-0000-0000-0000000000a3', 'admin@a.com'), ('00000000-0000-0000-0000-0000000000ff', 'support@stockroom.test');
 
+-- The companies made for these tests are free (no paywall); the billing checks at the end switch this off.
+update public.billing_config set new_companies_free = true;
+
 set role authenticated;
 -- Owner A creates company A; owner B creates company B.
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
@@ -427,6 +430,50 @@ select t.works($$select public.apply_form_set((select v::uuid from ids where k='
 reset role; set role anon;
 select t.fails($$select public.submit_application('acme-apply', 'Al', 'al@shop.com')$$, 'a switched-off form takes no applications');
 reset role;
+
+-- Billing: a new company can't use the app until it is paid up.
+update public.billing_config set new_companies_free = false;
+insert into auth.users values ('00000000-0000-0000-0000-00000000000c', 'owner@c.com');
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000c', 'owner@c.com');
+insert into ids select 'C', public.create_company('Cash Co')::text;
+select t.ok((select not paid and status = 'none' and trial_available from public.billing_status((select v::uuid from ids where k='C'))), 'a new company starts unpaid with a trial available');
+select t.fails($$insert into public.docs(company_id, coll, id) values ((select v::uuid from ids where k='C'), 'items', 'c1')$$, 'an unpaid company cannot add items');
+select t.ok(t.count('select * from public.companies') = 1, 'an unpaid owner still sees the company (to pay for it)');
+select t.fails($$select * from public.billing$$, 'members cannot read the billing table directly');
+select t.fails($$select * from public.billing_config$$, 'members cannot read billing settings');
+select t.fails($$update public.billing set comped = true$$, 'members cannot make themselves free');
+select t.fails($$select public.support_set_billing((select v::uuid from ids where k='C'), true)$$, 'members cannot use the support billing switch');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.fails($$select * from public.billing_status((select v::uuid from ids where k='C'))$$, 'another company cannot see C''s billing');
+select t.ok((select paid and comped from public.billing_status((select v::uuid from ids where k='A'))), 'companies made while sign-ups were free stay free');
+reset role;
+update public.billing set status = 'trialing', trial_used = true, trial_end = now() + interval '7 days' where company_id = (select v::uuid from ids where k='C');
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000c', 'owner@c.com');
+select t.works($$insert into public.docs(company_id, coll, id) values ((select v::uuid from ids where k='C'), 'items', 'c1')$$, 'a company on its trial can add items');
+select t.ok((select paid and not trial_available from public.billing_status((select v::uuid from ids where k='C'))), 'the trial counts as paid and is used up');
+reset role;
+update public.billing set status = 'past_due', period_end = now() - interval '2 days' where company_id = (select v::uuid from ids where k='C');
+set role authenticated;
+select t.ok(t.count('select * from public.docs where id = ''c1''') = 1, 'a failed payment leaves a week of grace');
+reset role;
+update public.billing set status = 'canceled', period_end = now() - interval '2 days' where company_id = (select v::uuid from ids where k='C');
+set role authenticated;
+select t.ok(t.count('select * from public.docs where id = ''c1''') = 0, 'a cancelled company cannot read its items');
+update public.docs set data = '{"x":1}' where id = 'c1';
+reset role;
+select t.ok((select data = '{}'::jsonb from public.docs where id = 'c1'), 'a cancelled company''s update changes nothing');
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-0000000000ff', 'support@stockroom.test');
+select t.ok(t.count('select * from public.docs where id = ''c1''') = 1, 'support can still open an unpaid company');
+select t.works($$select public.support_set_billing((select v::uuid from ids where k='C'), true)$$, 'support can make a company free');
+select t.as_user('00000000-0000-0000-0000-00000000000c', 'owner@c.com');
+select t.ok(t.count('select * from public.docs where id = ''c1''') = 1, 'a company support made free can use the app');
+reset role;
+-- New companies get a billing row even when made without the app.
+insert into public.companies(name) values ('Direct Co');
+select t.ok((select not comped and status = 'none' from public.billing b join public.companies c on c.id = b.company_id where c.name = 'Direct Co'), 'every new company gets an unpaid billing row');
 -- One connection can send at most 5 applications an hour; another connection is unaffected.
 set role authenticated;
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');

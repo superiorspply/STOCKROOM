@@ -579,6 +579,9 @@ export function accountantFlags(f: any, s: ReturnType<typeof accountantSummary>)
     else if (d.diff != null && Math.abs(Number(d.diff)) > 0.01) out.push({ hard: true, text: `The ${usd(Number(d.amount))} deposit from ${String(d.created).slice(0, 10)} differs from its statements by ${usd(Number(d.diff))}.` });
   }
   const D = s.day, N = s.normal;
+  // A day whose sales came in far below usual (or below zero) while labels were still charged: TikTok paid for
+  // few orders that day, so the owner should look at why in Seller Center.
+  if (N.sales >= 1000 && D.sales < N.sales * 0.25) out.push({ hard: true, text: `TikTok's statement for ${f.covers} shows ${usd(D.sales)} in sales against a usual ${usd(N.sales)}${D.settlement < 0 ? `, and takes ${usd(-D.settlement)} from you` : ""}${D.labelled_orders ? ` (labels for ${D.labelled_orders} orders were still charged)` : ""}.` });
   if (D.fee_pct != null && N.fee_pct != null && D.sales >= 500 && D.fee_pct > N.fee_pct + 1.5) out.push({ hard: false, text: `Fees were ${D.fee_pct}% of sales, above the usual ${N.fee_pct}%.` });
   if (D.refund_pct != null && N.refund_pct != null && -D.refunds >= 200 && D.gross >= 1000 && D.refund_pct > Math.max(N.refund_pct * 2, N.refund_pct + 2)) out.push({ hard: false, text: `Refunds were ${D.refund_pct}% of sales (${usd(D.refunds)}), above the usual ${N.refund_pct}%.` });
   if (D.label_avg != null && N.label_avg != null && D.labelled_orders >= 20 && D.label_avg < N.label_avg * 1.25) out.push({ hard: false, text: `Labels averaged ${usd(-D.label_avg)} an order, above the usual ${usd(-N.label_avg)}.` });

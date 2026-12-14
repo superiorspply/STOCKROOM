@@ -169,6 +169,7 @@ select t.fails($$update public.companies set logo = 'javascript:alert(1)'$$, 'lo
 select t.as_user('00000000-0000-0000-0000-0000000000ff', 'support@stockroom.test');
 select t.ok(not public.is_platform_admin(), 'a normal user is not support');
 select t.fails($$select * from public.support_companies()$$, 'a normal user cannot list all companies');
+select t.fails($$select * from public.support_company_records()$$, 'a normal user cannot see how much companies hold');
 select t.fails($$select * from public.support_open((select v::uuid from ids where k='A'))$$, 'a normal user cannot open a company as support');
 select t.fails($$insert into public.platform_admins values (auth.uid())$$, 'nobody can make themselves support');
 select t.ok(t.count('select * from public.docs') = 0, 'before being made support, sees no data');
@@ -178,6 +179,7 @@ set role authenticated;
 select t.as_user('00000000-0000-0000-0000-0000000000ff', 'support@stockroom.test');
 select t.ok(public.is_platform_admin(), 'support is recognised');
 select t.ok(t.count('select * from public.support_companies()') = 2, 'support lists every company');
+select t.ok((select records from public.support_company_records() where id = (select v::uuid from ids where k='A')) >= 3, 'support list says how much each company holds');
 select t.ok((select name from public.support_open((select v::uuid from ids where k='A'))) = 'Acme Co', 'support can open a company');
 select t.ok(public.my_role((select v::uuid from ids where k='A')) = 'admin', 'support acts as admin');
 select t.ok(t.count($$select * from public.docs where company_id = (select v::uuid from ids where k='A')$$) >= 3, 'support sees the company data, StockX settings included');

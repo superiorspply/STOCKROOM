@@ -166,6 +166,8 @@ try {
   makeSupport(SUPPORT);
   await SP.reload();
   await SP.getByRole('button', {name:'Support: open any company'}).click();
+  await SP.locator('.gco').first().waitFor();
+  check(!(await SP.locator('.gco', {hasText:'empty'}).count()), 'support lists only companies in use until empty accounts are asked for');
   await SP.getByRole('searchbox', {name:'Search companies'}).fill(OWNER);
   await SP.locator('.gco', {hasText:OWNER}).click();
   await SP.locator('#status.live').waitFor({timeout:10000});

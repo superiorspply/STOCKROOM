@@ -580,7 +580,7 @@ export function accountantFlags(f: any, s: ReturnType<typeof accountantSummary>)
   }
   const D = s.day, N = s.normal;
   if (D.fee_pct != null && N.fee_pct != null && D.sales >= 500 && D.fee_pct > N.fee_pct + 1.5) out.push({ hard: false, text: `Fees were ${D.fee_pct}% of sales, above the usual ${N.fee_pct}%.` });
-  if (D.refund_pct != null && N.refund_pct != null && -D.refunds >= 200 && D.refund_pct > Math.max(N.refund_pct * 2, N.refund_pct + 2)) out.push({ hard: false, text: `Refunds were ${D.refund_pct}% of sales (${usd(D.refunds)}), above the usual ${N.refund_pct}%.` });
+  if (D.refund_pct != null && N.refund_pct != null && -D.refunds >= 200 && D.gross >= 1000 && D.refund_pct > Math.max(N.refund_pct * 2, N.refund_pct + 2)) out.push({ hard: false, text: `Refunds were ${D.refund_pct}% of sales (${usd(D.refunds)}), above the usual ${N.refund_pct}%.` });
   if (D.label_avg != null && N.label_avg != null && D.labelled_orders >= 20 && D.label_avg < N.label_avg * 1.25) out.push({ hard: false, text: `Labels averaged ${usd(-D.label_avg)} an order, above the usual ${usd(-N.label_avg)}.` });
   const ml = f.multi_label_orders || {};
   if (Number(ml.count) > 0) out.push({ hard: false, text: `${ml.count} order${ml.count === 1 ? " was" : "s were"} charged more than one shipping label (about ${usd(-Number(ml.extra_cost))} extra).` });
@@ -622,7 +622,7 @@ Write plain text, no markdown headings or bold:
 // deno-lint-ignore no-explicit-any
 async function writeNote(f: any, s: ReturnType<typeof accountantSummary>, flags: { hard: boolean; text: string }[]) {
   const key = env("ANTHROPIC_API_KEY");
-  if (!key) return null;
+  if (!key) throw new Error("ANTHROPIC_API_KEY is not set for this function");
   const facts = {
     day: f.covers, figures: s.day, usual_day: s.normal, usual_based_on_days: s.normal_days,
     statements_of_the_day: f.statements_of_day, statements_checked: f.check?.checked, statements_not_matching: f.check?.off,
@@ -634,7 +634,7 @@ async function writeNote(f: any, s: ReturnType<typeof accountantSummary>, flags:
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({
-      model: "claude-opus-5-5", max_tokens: 4000, output_config: { effort: "low" },
+      model: "claude-opus-5-5", max_tokens: 16000, output_config: { effort: "low" },
       system: ACCOUNTANT,
       messages: [{ role: "user", content: [{ type: "text", text: "Today's figures:\n" + JSON.stringify(facts) }] }],
     }),
@@ -642,7 +642,7 @@ async function writeNote(f: any, s: ReturnType<typeof accountantSummary>, flags:
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error("Claude: " + (j?.error?.message || r.statusText));
   const text = String((j.content || []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("\n")).trim();
-  if (!text) return null;
+  if (!text) throw new Error("Claude wrote no note (" + String(j.stop_reason || "no reason") + ")");
   const lines = text.split("\n").map((x) => x.trim()).filter(Boolean);
   return { headline: lines[0].replace(/^[-*#\s]+/, "").slice(0, 140), note: lines.slice(1).join("\n").slice(0, 4000) };
 }

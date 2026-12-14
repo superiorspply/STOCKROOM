@@ -706,14 +706,26 @@ async function showSupportList(){
     h('p', {}, 'Open any company to help fix something. You will have admin powers there, and the owner can see that you opened it.'),
     q, list,
     h('button', {class:'glink', type:'button', onclick:() => S.memberships.length ? showPicker() : afterSignIn()}, 'Back')));
-  const {data, error} = await sb.rpc('support_companies');
+  const [{data, error}, sizes] = await Promise.all([sb.rpc('support_companies'), sb.rpc('support_company_records')]);
   if (error){ list.replaceChildren(h('p', {}, err(error))); return; }
+  const records = {};
+  for (const r of sizes.data || []) records[r.id] = r.records;
+  for (const c of data || []) c.records = records[c.id];
+  // Businesses using Stockroom are listed; empty sign-ups (nothing ever added, such as
+  // order-portal customers) stay behind a link. Older databases send no count: show all.
+  const inUse = c => c.records == null || Number(c.records) > 0;
+  let showEmpty = false;
   const draw = () => {
     const t = q.value.trim().toLowerCase();
-    const rows = (data || []).filter(c => !t || c.name.toLowerCase().includes(t) || String(c.owner_email || '').toLowerCase().includes(t));
-    list.replaceChildren(...(rows.length ? rows.map(c => h('button', {class:'gco', type:'button', onclick:() => enterSupport(c.id)},
+    const match = (data || []).filter(c => !t || c.name.toLowerCase().includes(t) || String(c.owner_email || '').toLowerCase().includes(t));
+    const rows = showEmpty ? match : match.filter(inUse), hidden = match.length - rows.length;
+    const out = rows.map(c => h('button', {class:'gco', type:'button', onclick:() => enterSupport(c.id)},
       h('img', {src: c.logo || monogram(c.name), alt:''}),
-      h('div', {}, h('b', {}, c.name), h('small', {}, (c.owner_email || 'no owner') + ' \u00b7 ' + c.members + ' ' + (c.members == 1 ? 'person' : 'people'))))) : [h('p', {}, 'No companies match.')]));
+      h('div', {}, h('b', {}, c.name), h('small', {}, (c.owner_email || 'no owner') + ' \u00b7 ' + c.members + ' ' + (c.members == 1 ? 'person' : 'people') + (inUse(c) ? '' : ' \u00b7 empty')))));
+    if (!out.length) out.push(h('p', {}, hidden ? 'No businesses match.' : 'No companies match.'));
+    if (hidden) out.push(h('button', {class:'glink', type:'button', onclick:() => { showEmpty = true; draw(); }}, 'Show ' + hidden + ' empty account' + (hidden == 1 ? '' : 's')));
+    else if (showEmpty) out.push(h('button', {class:'glink', type:'button', onclick:() => { showEmpty = false; draw(); }}, 'Hide empty accounts'));
+    list.replaceChildren(...out);
   };
   q.addEventListener('input', draw); draw();
 }

@@ -405,7 +405,6 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
 .ordline .acts{margin-top:8px}
 .ordline .qty span,.ordhead .qty span{display:block}
 .chk{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:8px 0}
-.btn.addline{width:100%;border-style:dashed;margin:2px 0 6px}
 .cline.removed{opacity:.55}.cline.removed b{text-decoration:line-through}
 .addrow{display:flex;gap:8px;margin:4px 0 12px}.addrow select{flex:1;min-width:0;padding:11px 10px;border:1px solid var(--line);border-radius:12px;background:#0b0b0d;color:var(--ink);font-size:15px}
 .olist{background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden}
@@ -3769,10 +3768,13 @@ function updateCartBar(){
   syncCartButtons();
 }
 function drawCart(){ if (cartHost && cartHost.isConnected) cartHost.replaceChildren(cartPanel(cartHost.id==='cartDock')); updateCartBar(); }
+// Adds one blank custom line, unless one is already waiting for a name (a double tap then doesn't make two).
 function addCustomLine(){
-  state.cart.lines.push({uid:++state.cart.uid, custom:true, id:null, name:'', cost:'', qty:'1', priceVal:'', touched:true, level:'auto', size:''}); drawCart();
-  const names = cartHost ? cartHost.querySelectorAll('.cline.custom input[type=text]') : [];
-  const el = names[names.length-1];
+  const C = state.cart, blank = C.lines.find(l=>l.custom && !String(l.name||'').trim() && !String(l.priceVal||'').trim());
+  if (!blank){ C.lines.push({uid:++C.uid, custom:true, id:null, name:'', cost:'', qty:'1', priceVal:'', touched:true, level:'auto', size:''}); drawCart(); }
+  const names = cartHost ? [...cartHost.querySelectorAll('.cline.custom')] : [];
+  const row = blank ? names[C.lines.filter(l=>l.custom).indexOf(blank)] : names[names.length-1];
+  const el = row && row.querySelector('input[type=text]');
   if (el){ el.focus({preventScroll:true}); el.scrollIntoView({block:'center', behavior:'smooth'}); }
 }
 function addSize(it, size){
@@ -3911,7 +3913,6 @@ function cartPanel(withTitle){
     h('div',{style:'display:flex;justify-content:space-between;align-items:center'}, h('div',{class:'hh',style:'margin:0'},'Items'), h('button',{class:'btn',type:'button',style:'padding:6px 12px',onclick:addCustomLine},'+ Custom item')),
     C.lines.length > 1 ? h('div',{}, h('div',{class:'lbl'},'Set price level for all items'), h('div',{class:'chips lvchips'}, [['auto','Auto'],['small','Small'],['medium','Medium'],['large','Large']].map(([k,l])=>h('button',{class:'chip',type:'button',onclick:()=>{ C.lines.forEach(x=>{ x.level = k; x.touched = false; }); drawCart(); }}, l)))) : null,
     ...(lines.length ? lines : [h('p',{class:'empty',style:'padding:14px 0'},'Cart is empty. Tap Add to cart on any item.')]),
-    lines.length ? h('button',{class:'btn addline',type:'button',onclick:addCustomLine},'+ Add custom item') : null,
     h('div',{class:'grid2',style:'margin-top:10px'}, field('Shipping ($)', ship), field('Note', note)),
     field('Invoice date', dateIn, 'The day of the sale. Change it to count a sale on the day it happened, for example a weekend sale entered on Monday.'),
     subEl, err, btn);

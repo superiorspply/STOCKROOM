@@ -31,19 +31,23 @@ try {
   }, {ago:[ago(100), ago(10), ago(3)]});
   await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
 
-  // 1. Cart: "+ Add custom item" sits under the last line and the new line is focused.
+  // 1. Cart: one "+ Custom item" button; it adds one blank line and focuses it, and tapping it again while
+  // that line is still blank doesn't add a second one.
   await P.getByRole('tab', {name:'Inventory'}).click();
   await P.locator('[data-cartid]').first().click();
   await P.locator('#cartBar').click();
-  await P.getByRole('button', {name:'+ Add custom item'}).waitFor();
-  check(await P.getByRole('button', {name:'+ Add custom item'}).count() === 1, 'cart has an Add custom item button under the items');
-  await P.getByRole('button', {name:'+ Add custom item'}).click();
-  await P.getByRole('button', {name:'+ Add custom item'}).click();
-  const focused = await P.evaluate(() => { const names = document.querySelectorAll('.cline.custom input[type=text]'); return names.length === 2 && document.activeElement === names[1]; });
-  check(focused, 'adding a custom item focuses its name, ready to type');
-  const btnBelow = await P.evaluate(() => { const lines = [...document.querySelectorAll('.cline')]; const btn = document.querySelector('.btn.addline'); return btn.getBoundingClientRect().top > lines[lines.length - 1].getBoundingClientRect().top; });
-  check(btnBelow, 'the button moves down below the newest line');
+  const addBtn = P.getByRole('button', {name:'+ Custom item', exact:true});
+  await addBtn.waitFor();
+  check(await P.getByRole('button', {name:/custom item/i}).count() === 1, 'the cart has a single Custom item button and no extra blank item');
+  await addBtn.click();
+  await addBtn.click();
+  const focused = await P.evaluate(() => { const names = document.querySelectorAll('.cline.custom input[type=text]'); return names.length === 1 && document.activeElement === names[0]; });
+  check(focused, 'adding a custom item adds just one and focuses its name, ready to type');
+  await P.locator('.cline.custom input[type=text]').fill('Gift wrap');
+  await addBtn.click();
+  check(await P.locator('.cline.custom').count() === 2, 'once the first is named, the button adds another');
   await P.locator('.cline.custom').nth(1).getByRole('button', {name:'Remove custom item'}).click();
+  check(await P.locator('.cline.custom').count() === 1, 'removing it leaves the one custom item');
   await P.locator('.cline.custom input[type=text]').fill('Gift wrap');
   await P.locator('.cline.custom').getByLabel('Price each ($)').fill('3');
   await P.locator('.sheet select').first().selectOption({label:'Jamie Rivera (@jamie)'});

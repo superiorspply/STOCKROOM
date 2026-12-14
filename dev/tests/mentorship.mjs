@@ -1,5 +1,5 @@
 // The mentorship website (mentorship/): the home page loads cleanly on a phone and a desktop, the Apply
-// buttons carry the chosen program, the three-step form checks each step, and a sent application arrives in
+// buttons open the application, the three-step form checks each step, and a sent application arrives in
 // Stockroom → Reports → Applications. Run against the local server (node dev/server.mjs):
 //   node dev/tests/mentorship.mjs          (SHOTS=/some/dir also saves screenshots)
 import {browser, context, page, SITE} from './helpers.mjs';
@@ -66,17 +66,18 @@ try {
   await D.evaluate(y => window.scrollTo(0, y), film.top + (film.h - 900)*0.78); await D.waitForTimeout(500);
   check(await D.locator('#hStage').textContent() === 'Scale', 'the scroll film reaches the Scale chapter');
   if (SHOTS) await D.screenshot({path:path.join(SHOTS, 'film.png')});
-  if (SHOTS){ await D.evaluate(() => document.getElementById('programs').scrollIntoView()); await D.waitForTimeout(1200); await D.screenshot({path:path.join(SHOTS, 'programs.png')}); }
-  await D.evaluate(() => document.getElementById('programs').scrollIntoView()); await D.waitForTimeout(400);
-  await D.locator('.tier.hot').getByRole('link', {name:/Apply/}).click();
-  await D.waitForURL(/apply\.html\?program=Scale/);
-  check(await D.locator('input[name=program][value=Scale]').isChecked(), 'the Scale Apply button opens the form with Scale chosen');
+  check(!/\$(5|10|25),000/.test(await D.locator('body').innerText()), 'no program prices on the home page');
+  if (SHOTS){ await D.evaluate(() => document.getElementById('work').scrollIntoView()); await D.waitForTimeout(1200); await D.screenshot({path:path.join(SHOTS, 'work.png')}); }
+  await D.evaluate(() => document.getElementById('work').scrollIntoView()); await D.waitForTimeout(400);
+  await D.locator('#work').getByRole('link', {name:/Apply and book a call/}).click();
+  await D.waitForURL(/apply\.html/);
+  check(true, 'the Work with us button opens the application');
 
   // Step checks.
   await D.getByRole('button', {name:/Continue/}).first().click();
   check(/shop name/.test(await D.locator('.step.on .err').textContent()), 'step 1 asks for what is missing');
   await D.getByLabel('TikTok Shop name or TikTok handle').fill('@squishyhq');
-  await D.getByText('$10,000 to $50,000').click();
+  await D.getByText('$10,000 to $50,000').click(); await D.getByText('Already selling').click();
   if (SHOTS) await D.screenshot({path:path.join(SHOTS, 'apply-desktop.png')});
   await D.locator('.step.on').getByRole('button', {name:/Continue/}).click();
   await D.locator('.step.on textarea').fill('Creators post once and stop. Not sure GMV Max pays after fees.');
@@ -86,11 +87,11 @@ try {
   await D.locator('.step.on').getByRole('button', {name:/Continue/}).click();
   await D.getByLabel('Full name').fill('Jordan Rivers');
   await D.getByLabel('Email').fill('not-an-email');
-  await D.getByRole('button', {name:/Submit application/}).click();
+  await D.getByRole('button', {name:/Apply and book a call/}).click();
   check(/valid email/.test(await D.locator('.step.on .err').textContent()), 'a bad email is caught before sending');
   await D.getByLabel('Email').fill('jordan@squishyhq.com');
   await D.getByLabel(/Phone/).fill('(555) 010-2030');
-  await D.getByRole('button', {name:/Submit application/}).click();
+  await D.getByRole('button', {name:/Apply and book a call/}).click();
   await D.locator('#done.on').waitFor({timeout:10000});
   check((await D.locator('#dName').textContent()) === 'Jordan', 'the thank-you screen greets them by first name');
   const book = await D.locator('#bookBtn').getAttribute('href');
@@ -109,13 +110,13 @@ try {
   await M.locator('#dock').getByRole('link').click();
   await M.waitForURL(/apply\.html/);
   await M.getByLabel('TikTok Shop name or TikTok handle').fill('@newbrand');
-  await M.getByText('No TikTok Shop yet').click(); await M.getByText('Launch Program').click();
+  await M.getByText('No TikTok Shop yet').click(); await M.getByText('Need to get approved and launch').click();
   await M.locator('.step.on').getByRole('button', {name:/Continue/}).click();
   await M.locator('.step.on textarea').fill('We have a product but have never sold on TikTok.');
   await M.locator('.step.on').getByRole('button', {name:/Continue/}).click();
   await M.getByLabel('Full name').fill('Sam Lee'); await M.getByLabel('Email').fill('sam@newbrand.co');
   if (SHOTS) await M.screenshot({path:path.join(SHOTS, 'apply-phone.png')});
-  await M.getByRole('button', {name:/Submit application/}).click();
+  await M.getByRole('button', {name:/Apply and book a call/}).click();
   await M.locator('#done.on').waitFor({timeout:10000});
   check(true, 'a phone visitor can apply');
 
@@ -126,8 +127,8 @@ try {
   const list = await P.evaluate(async () => (await window.claude.use('applications')).list());
   const j = list.find(a => a.name === 'Jordan Rivers'), s = list.find(a => a.name === 'Sam Lee');
   check(list.length === 2, 'both applications arrive in Stockroom');
-  check(j && j.program === 'Scale' && j.sales === '$10,000 to $50,000' && j.shop === '@squishyhq' && j.phone === '(555) 010-2030' && /GMV Max/.test(j.goal), 'every answer arrives as typed');
-  check(s && /utm_source=tiktok/.test(s.source) && s.program === 'Launch Program', 'the application notes it came from the TikTok bio link');
+  check(j && j.program === 'Already selling' && j.sales === '$10,000 to $50,000' && j.shop === '@squishyhq' && j.phone === '(555) 010-2030' && /GMV Max/.test(j.goal), 'every answer arrives as typed');
+  check(s && /utm_source=tiktok/.test(s.source) && s.program === 'New to TikTok Shop', 'the application notes it came from the TikTok bio link');
   if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'stockroom-applications.png')});
 
   // A missing page.

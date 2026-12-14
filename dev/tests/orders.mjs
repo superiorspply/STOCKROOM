@@ -33,19 +33,23 @@ try {
   }, {ago:[ago(100), ago(10), ago(3)]});
   await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
 
-  // 1. Cart: "+ Add custom item" sits under the last line and the new line is focused.
+  // 1. Cart: one "+ Custom item" button; it adds one blank line and focuses it, and tapping it again while
+  // that line is still blank doesn't add a second one.
   await P.getByRole('tab', {name:'Inventory'}).click();
   await P.locator('[data-cartid]').first().click();
   await P.locator('#cartBar').click();
-  await P.getByRole('button', {name:'+ Add custom item'}).waitFor();
-  check(await P.getByRole('button', {name:'+ Add custom item'}).count() === 1, 'cart has an Add custom item button under the items');
-  await P.getByRole('button', {name:'+ Add custom item'}).click();
-  await P.getByRole('button', {name:'+ Add custom item'}).click();
-  const focused = await P.evaluate(() => { const names = document.querySelectorAll('.cline.custom input[type=text]'); return names.length === 2 && document.activeElement === names[1]; });
-  check(focused, 'adding a custom item focuses its name, ready to type');
-  const btnBelow = await P.evaluate(() => { const lines = [...document.querySelectorAll('.cline')]; const btn = document.querySelector('.btn.addline'); return btn.getBoundingClientRect().top > lines[lines.length - 1].getBoundingClientRect().top; });
-  check(btnBelow, 'the button moves down below the newest line');
+  const addBtn = P.getByRole('button', {name:'+ Custom item', exact:true});
+  await addBtn.waitFor();
+  check(await P.getByRole('button', {name:/custom item/i}).count() === 1, 'the cart has a single Custom item button and no extra blank item');
+  await addBtn.click();
+  await addBtn.click();
+  const focused = await P.evaluate(() => { const names = document.querySelectorAll('.cline.custom input[type=text]'); return names.length === 1 && document.activeElement === names[0]; });
+  check(focused, 'adding a custom item adds just one and focuses its name, ready to type');
+  await P.locator('.cline.custom input[type=text]').fill('Gift wrap');
+  await addBtn.click();
+  check(await P.locator('.cline.custom').count() === 2, 'once the first is named, the button adds another');
   await P.locator('.cline.custom').nth(1).getByRole('button', {name:'Remove custom item'}).click();
+  check(await P.locator('.cline.custom').count() === 1, 'removing it leaves the one custom item');
   await P.locator('.cline.custom input[type=text]').fill('Gift wrap');
   await P.locator('.cline.custom').getByLabel('Price each ($)').fill('3');
   await P.locator('.sheet select').first().selectOption({label:'Jamie Rivera (@jamie)'});
@@ -161,7 +165,7 @@ try {
   await P.screenshot({path:'/tmp/stockroom-shipping.png'});
   await P.getByRole('tab', {name:'Orders'}).click(); await P.screenshot({path:'/tmp/stockroom-orders.png'});
 
-  // 8. Shoes: pick several sizes at once, and add another size from the cart.
+  // 8. Shoes: type every size at once, and the cart shows the shoe as one product with a box per size.
   await P.evaluate(async () => {
     const db = await window.claude.use('db');
     await db.doc('items/s1').set({sku:'SS-0100', name:'Runner', category:'Sneakers', sizeType:'mens', qty:6, sizes:{'9':2, '10':1, '11':3}, cost:40, price:90, priceMedium:null, priceLarge:null, tiers:[], createdAt:new Date().toISOString()});
@@ -169,23 +173,30 @@ try {
   await P.getByRole('tab', {name:'Inventory'}).click();
   await P.locator('[data-cartid="s1"]').click();
   await P.getByRole('heading', {name:'Pick sizes · SS-0100'}).waitFor();
-  await P.getByRole('button', {name:/^Size 9,/}).click();
-  await P.getByRole('button', {name:/^Size 9,/}).click();
-  await P.getByRole('button', {name:/^Size 11,/}).click();
+  await P.getByLabel('Size 9, 2 left').fill('2');
+  await P.getByLabel('Size 11, 3 left').fill('1');
   await P.screenshot({path:'/tmp/stockroom-sizes.png'});
-  check(await P.getByRole('button', {name:'Size 9, 2 left, 2 in cart'}).count() === 1, 'size picker counts what is in the cart per size');
-  await P.getByRole('button', {name:/^Size 9,/}).click();
-  check(await P.getByText('Only 2 in stock in size 9.').count() === 1, 'size picker stops at the stock for that size');
+  check((await P.locator('.sheet .hint').last().textContent()).includes('3 in the cart across 2 sizes'), 'size picker counts what is in the cart');
+  await P.getByLabel('Size 9, 2 left').fill('5');
+  check(await P.getByText('Only 2 in stock in size 9.').count() === 1 && await P.getByLabel('Size 9, 2 left').inputValue() === '2', 'size picker stops at the stock for that size');
   await P.getByRole('button', {name:'Done'}).click();
   await P.locator('#cartBar').click();
-  const szs = () => P.evaluate(() => [...document.querySelectorAll('.cline select')].map(s => s.value + ':' + s.closest('.cline').querySelector('input[type=number]').value).join(','));
-  check(await szs() === '9:2,11:1', 'cart has one line per size (' + await szs() + ')');
-  await P.getByRole('button', {name:'+ Another size'}).first().click();
-  check(await szs() === '9:2,10:1,11:1', 'Another size adds the next size not in the cart (' + await szs() + ')');
-  check(await P.getByRole('button', {name:'+ Another size'}).count() === 0, 'Another size hides once every size is in the cart');
-  await P.locator('.cline select').nth(1).selectOption('11');
-  check(await szs() === '9:2,11:2', 'changing a line to a size already in the cart merges them (' + await szs() + ')');
-  const qbox = P.locator('.cline').first().getByLabel('Quantity');
+  const szs = () => P.evaluate(() => window.__cartSizes());
+  await P.evaluate(() => { window.__cartSizes = () => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('stockroom_cart_')))).lines.filter(l => l.id === 's1').map(l => l.size + ':' + l.qty).join(','); });
+  check(await P.locator('.cline').count() === 1, 'the shoe is one product in the cart, not one per size (' + await P.locator('.cline').count() + ')');
+  check(await szs() === '9:2,11:1', 'each size keeps its own quantity (' + await szs() + ')');
+  await P.locator('.cline').getByLabel('Size 10, 1 left').fill('1');
+  check(await szs() === '9:2,10:1,11:1', 'typing a size in the cart adds it (' + await szs() + ')');
+  await P.locator('.cline').getByLabel('Size 9, 2 left').fill('');
+  check(await szs() === '10:1,11:1', 'clearing a size takes it out (' + await szs() + ')');
+  await P.locator('.cline').getByLabel('Size 9, 2 left').fill('2'); await P.locator('.cline').getByLabel('Size 10, 1 left').fill('');
+  await P.locator('.cline').getByLabel('Size 11, 3 left').fill('2');
+  check(await szs() === '9:2,11:2', 'the sizes can be changed in the cart (' + await szs() + ')');
+  check((await P.locator('.cline').textContent()).includes('4 total in 2 sizes') && (await P.locator('.cline').textContent()).includes('$360.00'), 'the card adds up every size (' + await P.locator('.cline').textContent() + ')');
+  await P.locator('.cline').scrollIntoViewIfNeeded(); await P.screenshot({path:'/tmp/stockroom-cart-sizes.png'});
+  await P.locator('.cline').getByLabel('Price each ($)').fill('85');
+  check((await P.locator('.cline').textContent()).includes('$340.00'), 'one price covers every size');
+  const qbox = P.locator('.cline').getByLabel('Size 9, 2 left');
   await qbox.click(); await qbox.hover(); await P.mouse.wheel(0, -300); await P.waitForTimeout(150);
   const stillFocused = await qbox.evaluate(el => document.activeElement === el);
   check(!stillFocused && await qbox.inputValue() === '2', 'scrolling the mouse over a quantity lets go of the box, so the wheel cannot change it');
@@ -193,6 +204,8 @@ try {
   await P.getByRole('button', {name:'Create invoice'}).click();
   await P.getByRole('heading', {name:/^Invoice INV-0005/}).waitFor({timeout:10000});
   const left = await P.evaluate(async () => { const db = await window.claude.use('db'); const d = await db.doc('items/s1').get(); return JSON.stringify([d.data().qty, d.data().sizes]); });
+  const sold = await P.evaluate(async () => { const db = await window.claude.use('db'); const q = await db.collection('sales').get(); return q.docs.map(d => d.data()).filter(x => x.itemId === 's1').map(x => x.size + ':' + x.qty + '@' + x.unitPrice).sort().join(','); });
+  check(sold === '11:2@85,9:2@85', 'the invoice has a sale per size at the one price (' + sold + ')');
   check(left === '[2,{"10":1,"11":1}]', 'invoice takes each size out of stock (' + left + ')');
   await P.locator('.sheet').getByRole('button', {name:'Close'}).first().click();
   check(await P.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('stockroom_cart_')).length) === 0, 'a finished invoice clears the saved cart');

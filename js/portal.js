@@ -34,13 +34,15 @@ const errText = e => (e && (e.message || e.error_description)) ? String(e.messag
 const CATS = [['squishy','Squishy'],['sneakers','Sneakers'],['clothing','Clothing'],['other','Other products']];
 function catKey(v){ const t = String(v || '').trim().toLowerCase(); const hit = CATS.find(([k, l]) => k === t || l.toLowerCase() === t || (k !== 'other' && t.startsWith(k.slice(0, 5)))); return hit ? hit[0] : 'other'; }
 const isSized = it => !!it.sizes;
-const SIZE_SHORT = {mens:"Men's", womens:"Women's", gs:'GS', apparel:''};
+const SIZE_SHORT = {mens:"Men's", womens:"Women's", gs:'GS', ps:'PS', td:'TD', apparel:''};
 const APP_ORD = ['XXXS','XXS','XS','S','M','L','XL','XXL','XXXL','XXXXL'];
+const szRank = k => /C$/i.test(k) ? 0 : /Y$/i.test(k) ? 1 : 2;
 function sizeCmp(a, b){
   if (a === 'Unsized') return 1; if (b === 'Unsized') return -1;
   const ia = APP_ORD.indexOf(String(a).toUpperCase()), ib = APP_ORD.indexOf(String(b).toUpperCase());
   if (ia >= 0 && ib >= 0) return ia - ib; if (ia >= 0) return -1; if (ib >= 0) return 1;
-  const na = parseFloat(a), nb = parseFloat(b); if (isFinite(na) && isFinite(nb) && na !== nb) return na - nb;
+  const na = parseFloat(a), nb = parseFloat(b);
+  if (isFinite(na) && isFinite(nb)){ const ra = szRank(a), rb = szRank(b); if (ra !== rb) return ra - rb; if (na !== nb) return na - nb; }
   return String(a).localeCompare(String(b), undefined, {numeric:true});
 }
 const sizeList = it => Object.entries(it.sizes || {}).map(([k, v]) => [k, int(v)]).filter(([, v]) => v > 0).sort((a, b) => sizeCmp(a[0], b[0]));

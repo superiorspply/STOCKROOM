@@ -282,6 +282,25 @@ select t.ok((select (r->>'count')::int = 1 and jsonb_array_length(r->'list') = 1
   and (r->'list'->0->>'lines')::int = 1 and r->'list'->0 ? 'lines_reserve' from public.tiktok_payouts((select v::uuid from ids where k='A'), null, null) r), 'owner can load TikTok payouts with TikTok''s totals and each payout''s order lines');
 select t.ok((select (r->>'order_count')::int = 1 and r->'lines' @> '[{"path":"","key":"revenue_amount","total":20}]' from public.tiktok_report((select v::uuid from ids where k='A'), null, null) r), 'the TikTok report adds up the order lines');
 select t.ok((select (r->0->>'sales')::numeric = 20 from public.tiktok_daily_sales((select v::uuid from ids where k='A'), null, null) r), 'the TikTok goal tracker gets net sales per day');
+-- The AI accountant: figures worked out by the server only; reports and deposits read by owners and admins.
+reset role;
+insert into public.tiktok_payments(company_id, id, create_time, status, amount) select v::uuid, 'P1', now(), 'PAID', 10 from ids where k = 'A';
+insert into public.tiktok_accountant_reports(company_id, day, covers, headline) select v::uuid, current_date, current_date - 1, 'Nothing needs you today.' from ids where k = 'A';
+select t.ok((select (f->'check'->>'checked')::int >= 0 and f ? 'owed' and f ? 'reserve' and f->'day' ? '|revenue_amount'
+  from (select public.tiktok_accountant_facts((select v::uuid from ids where k='A'), (select (min(at) at time zone 'UTC')::date from public.tiktok_transactions)) f) x), 'the accountant works out the day''s figures');
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.fails($$select public.tiktok_accountant_facts((select v::uuid from ids where k='A'), current_date)$$, 'the accountant''s figures cannot be called from the app');
+select t.ok(t.count('select * from public.tiktok_accountant_reports') = 1 and t.count('select * from public.tiktok_payments') = 1, 'owner can read the morning reports and bank deposits');
+select t.fails($$insert into public.tiktok_accountant_reports(company_id, day, covers) select v::uuid, current_date + 1, current_date from ids where k = 'A'$$, 'morning reports cannot be written from the app');
+select t.fails($$update public.tiktok_payments set amount = 0$$, 'bank deposits cannot be changed from the app');
+select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
+select t.ok(t.count('select * from public.tiktok_accountant_reports') = 1, 'admins can read the morning reports');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok(t.count('select * from public.tiktok_accountant_reports') = 0 and t.count('select * from public.tiktok_payments') = 0, 'staff cannot see the morning reports or deposits');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.ok(t.count('select * from public.tiktok_accountant_reports') = 0 and t.count('select * from public.tiktok_payments') = 0, 'another company cannot see the morning reports or deposits');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 reset role; update public.tiktok_transactions set data = data where id = 'T1'; set role authenticated;
 select public.tiktok_prepare((select v::uuid from ids where k='A'));
 select t.ok(t.revenue() = 20, 'TikTok sending a line again unchanged keeps the totals');

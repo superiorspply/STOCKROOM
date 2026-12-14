@@ -324,6 +324,13 @@ const runtime = {
       // Orders placed since `since` (ms), newest first: {orders:[{id, t, status, gmv, paid, items}], next_page_token}.
       // Squishy City: each product's TikTok units over the last `days` days; {products, days_filled, missing, ...}.
       city: days => call({action:'city', days}),
+      // The AI accountant: makes today's morning report again now; reports() reads the saved ones, newest first.
+      accountant: () => call({action:'accountant'}),
+      async reports(limit){
+        const {data, error} = await sb.from('tiktok_accountant_reports').select('*').eq('company_id', S.company.id).order('day', {ascending:false}).limit(limit || 30);
+        if (error) throw new Error(/relation|schema cache|does not exist/i.test(error.message) ? 'The accountant needs a database update. Run the latest TikTok migration in Supabase.' : error.message);
+        return data || [];
+      },
       // by 'update': orders changed since then (shipped, delivered), for the TV order map.
       orders: (since, pageToken, by) => call({action:'orders', since:Math.floor((since || 0) / 1000), page_token:pageToken || '', by:by || ''}),
       async disconnect(){ const {error} = await sb.rpc('tiktok_disconnect', {cid:S.company.id}); if (error) throw appError(error); },

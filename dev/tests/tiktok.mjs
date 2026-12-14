@@ -149,6 +149,41 @@ try {
   await mock('config', {big:0, budget:0});
   psql("delete from public.tiktok_transactions where statement_id = 'S3'; delete from public.tiktok_statements where id = 'S3'");
 
+  // The AI accountant: bank deposits are pulled with the sync; the morning report checks them and the payouts.
+  check(psql("select id || '|' || (amount = 41.20) from public.tiktok_payments").trim() === 'P1|true', 'the sync pulls TikTok\'s bank deposits');
+  const acc = h => fetch(API + '/functions/v1/tiktok', {method:'POST', headers:Object.assign({'Content-Type':'application/json'}, h), body:JSON.stringify({action:'accountant'})});
+  check((await acc({'x-cron-secret':'wrong'})).status === 403, 'the morning job refuses calls without the database\'s secret');
+  await P.locator('.tttabs').getByRole('tab', {name:'Overview', exact:true}).click();
+  const accCard = await P.locator('.ttcard').filter({has:P.locator('.hh', {hasText:/^Accountant$/})}).first().textContent();
+  check(accCard.includes('first morning report comes tomorrow'), 'the overview says when the first report comes (' + accCard + ')');
+  await P.locator('.tabs').getByRole('tab', {name:'Accountant'}).click();
+  await P.getByRole('button', {name:'Make today\'s report now'}).click();
+  await P.getByText('Mock accountant: all payouts add up.').waitFor({timeout:15000});
+  const rep = await P.locator('.ttgrid').first().textContent();
+  check(rep.includes('Every statement matches its orders.') && rep.includes('Morning report'), 'the report shows Claude\'s note (' + rep.slice(0, 200) + ')');
+  check(/2 statements · matches/.test(rep) && rep.includes('$41.20'), 'the bank deposit is checked against the statements it pays (' + rep.slice(rep.indexOf('Money coming'), rep.indexOf('Money coming') + 300) + ')');
+  check(rep.includes('The 1 statement from the last 90 days matches its order lines') && rep.includes('1 more have no order lines'), 'the report checks every payout against its order lines, and sets apart ones TikTok sends no lines for');
+  check(psql("select needs_you from public.tiktok_accountant_reports").trim() === 'f', 'nothing needs the owner when every payout and deposit adds up (' + psql("select facts->'flags' from public.tiktok_accountant_reports").trim() + ')');
+  const sent = await (await fetch(API + '/mock-anthropic')).json();
+  const facts = JSON.stringify(sent.body && sent.body.messages);
+  check(/Stockroom accountant/.test(JSON.stringify(sent.body.system)) && facts.includes('statements_checked') && facts.includes('usual_day') && !facts.includes('access_token'), 'Claude gets the worked-out figures and checks, nothing else');
+  await P.screenshot({path:'/tmp/stockroom-accountant.png', fullPage:true});
+  await P.setViewportSize({width:1280, height:900}); await P.waitForTimeout(400);
+  await P.screenshot({path:'/tmp/stockroom-accountant-desk.png'});
+  await P.setViewportSize({width:430, height:900});
+  const cronRun = await (await acc({'x-cron-secret':cronSecret})).json();
+  check(cronRun.waiting || (Array.isArray(cronRun.reports) && cronRun.reports.length === 0), 'the morning job makes one report a day: today\'s is already made (' + JSON.stringify(cronRun) + ')');
+  psql("delete from public.tiktok_accountant_reports");
+  const cronRun2 = await (await acc({'x-cron-secret':cronSecret})).json();
+  check(cronRun2.waiting || (cronRun2.reports || []).some(r => r.headline && !r.error), 'the morning job makes the report when there is none for today (' + JSON.stringify(cronRun2) + ')');
+  await P.locator('.tabs').getByRole('tab', {name:'Reports'}).click();
+  await P.getByRole('button', {name:'TikTok Shop'}).click();
+  const headCard = P.locator('.ttcard').filter({hasText:'Mock accountant'});
+  check(await headCard.first().waitFor({timeout:10000}).then(() => true, () => false), 'the TikTok overview shows the latest report\'s headline (' + (await P.locator('.ttcard').allTextContents()).map(t => t.slice(0, 60)).join(' | ') + ')');
+  await headCard.first().click();
+  check(await P.locator('.tabs [data-tab="accountant"][aria-selected="true"]').waitFor({timeout:5000}).then(() => true, () => false), 'the overview card opens the Accountant tab');
+  await P.locator('.tabs').getByRole('tab', {name:'Reports'}).click();
+
   P.once('dialog', d => d.accept());
   await P.getByRole('button', {name:'Disconnect'}).click();
   await P.getByRole('button', {name:'Connect TikTok Shop'}).waitFor({timeout:8000});

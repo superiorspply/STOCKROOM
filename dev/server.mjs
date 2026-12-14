@@ -267,6 +267,9 @@ async function mockClaude(req, res, url){
   lastClaudeRequest = {headers:req.headers, body:JSON.parse((await readBody(req)).toString())};
   // The Operator: a scripted stand-in that calls Stockroom's tools for a few phrases and sums up their results.
   if (/Stockroom Operator/.test(JSON.stringify(lastClaudeRequest.body.system || ''))) return send(res, 200, mockOperator(lastClaudeRequest.body));
+  // The accountant: a fixed note, so a test can see it on the page.
+  if (/Stockroom accountant/.test(JSON.stringify(lastClaudeRequest.body.system || ''))) return send(res, 200, {id:'msg_acc', type:'message', role:'assistant', model:lastClaudeRequest.body.model, stop_reason:'end_turn', stop_sequence:null,
+    content:[{type:'text', text:'Mock accountant: all payouts add up.\n- Every statement matches its orders.\n- The latest deposit matches its statements.'}], usage:{input_tokens:1200, output_tokens:80}});
   const fail = lastClaudeRequest.body.messages[0].content.find(c => c.type === 'text' && /fail-please/.test(c.text));
   if (fail) return send(res, 500, {type:'error', error:{type:'api_error', message:'boom'}});
   send(res, 200, {id:'msg_mock', type:'message', role:'assistant', model:lastClaudeRequest.body.model, stop_reason:'end_turn', stop_sequence:null,
@@ -319,8 +322,11 @@ export const MOCK_TIKTOK = {
 // Shaped like TikTok's: top-level totals add up to the payout; the breakdowns are their detail; supplementary
 // components repeat amounts for reference. TikTok holds $5 of T1 in reserve: its line counts that, S1's total
 // doesn't. TikTok's older layout also repeats breakdown lines at the top level (referral_fee_amount). S2 is a payout TikTok sends no lines for.
-  statements:[{id:'S1', statement_time:Math.floor(Date.now() / 1000) - 2 * 86400, settlement_amount:'61.20', revenue_amount:'100.00', fee_amount:'-30.80', shipping_cost_amount:'-8.00', adjustment_amount:'0', payment_status:'PAID', currency:'USD'},
-    {id:'S2', statement_time:Math.floor(Date.now() / 1000) - 1 * 86400, settlement_amount:'-15.00', revenue_amount:'0', payment_status:'PAID', currency:'USD'}],
+  statements:[{id:'S1', statement_time:Math.floor(Date.now() / 1000) - 2 * 86400, settlement_amount:'61.20', revenue_amount:'100.00', fee_amount:'-30.80', shipping_cost_amount:'-8.00', adjustment_amount:'0', payment_status:'PAID', payment_id:'P1', currency:'USD'},
+    {id:'S2', statement_time:Math.floor(Date.now() / 1000) - 1 * 86400, settlement_amount:'-15.00', revenue_amount:'0', payment_status:'PAID', payment_id:'P1', currency:'USD'}],
+  // One bank deposit paying both statements: their payable amounts (S1's $61.20 less its $5 reserve, and S2's -$15).
+  payments:[{id:'P1', create_time:Math.floor(Date.now() / 1000) - 3600, paid_time:Math.floor(Date.now() / 1000) - 1800, status:'PAID',
+    amount:{value:'41.20', currency:'USD'}, settlement_amount:{value:'46.20', currency:'USD'}, reserve_amount:{value:'-5.00', currency:'USD'}, bank_account:'****1234'}],
   transactions:[{id:'T1', type:'ORDER', order_id:'5770001', order_create_time:Math.floor(Date.now() / 1000) - 3 * 86400, revenue_amount:'100.00', settlement_amount:'56.20', fee_tax_amount:'-30.80', shipping_cost_amount:'-8.00', adjustment_amount:'0', reserve_amount:'-5.00',
     revenue_breakdown:{subtotal_before_discount_amount:'100.00', seller_discount_amount:'0'},
     fee_tax_breakdown:{fee:{platform_commission_amount:'-6.00', transaction_fee_amount:'-2.90', affiliate_commission_amount:'-20.00', sfp_service_fee_amount:'-1.90'}},
@@ -357,6 +363,7 @@ async function mockTikTok(req, res, url){
   const now = Math.floor(Date.now() / 1000);
   const S3 = {id:'S3', statement_time:TT.bigAt, settlement_amount:String(TT.big), revenue_amount:String(TT.big), payment_status:'PROCESSING', currency:'USD'};
   if (path === '/finance/202309/statements') return send(res, 200, {code:0, data:{statements:TT.big ? [...MOCK_TIKTOK.statements, S3] : MOCK_TIKTOK.statements, next_page_token:''}});
+  if (path === '/finance/202309/payments') return send(res, 200, {code:0, data:{payments:MOCK_TIKTOK.payments, next_page_token:''}});
   const st = /^\/finance\/202309\/statements\/(\w+)\/statement_transactions$/.exec(path);
   if (st && st[1] === 'S3' && TT.big){
     const from = +(q.page_token || 0), to = Math.min(TT.big, from + 100);

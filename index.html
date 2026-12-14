@@ -265,6 +265,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .goalbar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,var(--accent),#ff6b78);min-width:4px}
 .goalbar b{position:absolute;top:-5px;bottom:-5px;width:2px;margin-left:-1px;background:var(--ink);border-radius:2px}
 .goalbig{margin:8px 0 0}.goalbig b{font-family:var(--fh);font-weight:800;font-size:26px;letter-spacing:-.02em}.goalbig span{color:var(--muted);font-size:14px}
+.accline{font-size:16px;color:var(--ok)}.accline.bad{color:var(--bad)}.accbad{color:var(--bad)}.accnote{margin:0 0 8px;padding-left:20px;line-height:1.5}.accnote li{margin:3px 0}
 .goalpace{margin:8px 0 10px;font-weight:600;color:var(--ok)}.goalpace.bad{color:var(--bad)}.goalstats{margin:6px 0 10px}.goalstats .stat b{--fs:18px}
 .goalchart svg{width:100%;height:auto;display:block}.ttlinkcard{cursor:pointer}.ttlinkcard:hover{border-color:var(--accent)}
 .carrybox{background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:-4px 0 12px}
@@ -2849,6 +2850,85 @@ function openGoalEdit(){
   });
   openSheet('TikTok sales goal', form);
 }
+// The AI accountant: a morning report on the TikTok day before (made by the tiktok function's "accountant" action
+// each morning, or again with Make again). Compact on the TikTok Overview; in full on its own tab.
+const accDay = d => new Date(String(d).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+let accReports = null;   // {at, list}: read once a minute at most
+async function accLoad(tt, fresh){
+  if (!fresh && accReports && Date.now()-accReports.at < 60e3) return accReports.list;
+  accReports = {at:Date.now(), list:await tt.reports(30)};
+  return accReports.list;
+}
+function ttAccountantCard(tt, onOpen){
+  const box = h('div',{class:'row wide ttcard ttlinkcard',tabIndex:0,role:'button'}, h('p',{class:'hint',style:'margin:0'},'Loading the morning report…'));
+  box.onclick = onOpen; box.onkeydown = e=>{ if (e.key==='Enter' || e.key===' '){ e.preventDefault(); onOpen(); } };
+  accLoad(tt).then(list=>{
+    const r = list[0];
+    box.replaceChildren(h('div',{class:'hh',style:'margin:0 0 4px'},'Accountant'),
+      r ? [h('p',{class:r.needs_you ? 'accline bad' : 'accline',style:'margin:0'}, h('b',{}, r.headline || '')),
+           h('p',{class:'hint',style:'margin:4px 0 0'}, 'Morning report for '+accDay(r.day)+' · checks TikTok\'s '+accDay(r.covers))]
+        : h('p',{class:'hint',style:'margin:0'}, 'Your first morning report comes tomorrow at about 7 AM Eastern.'));
+  }).catch(e=>box.replaceChildren(h('p',{class:'hint',style:'margin:0'}, e.message)));
+  return box;
+}
+function ttAccountant(tt, redraw){
+  const box = h('div',{}, h('p',{class:'empty'},'Loading the morning reports…'));
+  const draw = (list, pick)=>{
+    const r = list.find(x=>x.day===pick) || list[0];
+    const again = state.isAdmin ? h('button',{class:'linkbtn',type:'button',onclick:async()=>{
+      again.disabled = true; again.textContent = 'Checking your TikTok money…';
+      try { await tt.accountant(); draw(await accLoad(tt, true)); toast('Report made'); }
+      catch(e){ toast(e.message); again.disabled = false; again.textContent = 'Make today\'s again'; }
+    }}, list.length ? 'Make today\'s again' : 'Make today\'s report now') : null;
+    if (!r){ box.replaceChildren(h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Your AI accountant'),
+      h('p',{style:'margin:0 0 8px'},'Every morning at about 7 AM Eastern it checks the TikTok day before: each payout against its orders to the cent, what TikTok still owes you, bank deposits, fees, shipping labels, refunds and the reserve. Claude writes a short note on what needs you.'), again)); return; }
+    const f = r.facts || {}, sm = f.summary || {}, D = sm.day || {}, N = sm.normal || {}, flags = f.flags || [];
+    const amt = v=>h('b',{style:v<0 ? 'color:var(--bad)' : ''}, money(round2(num(v))));
+    const pctTxt = (v, usual)=>v==null ? '' : v+'%'+(usual!=null ? ' (usual '+usual+'%)' : '');
+    const row = (label, v, sub)=>h('div',{class:'hrow2'}, h('span',{}, label, sub ? h('small',{class:'meta ttsub'}, sub) : null), amt(v));
+    const usual = (k, extra)=>N[k]!=null && sm.normal_days ? 'Usual day '+money(round2(num(N[k])))+(extra ? ' · '+extra : '') : (extra || '');
+    const head = h('div',{class:'row wide ttcard'},
+      h('div',{style:'display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap'},
+        h('div',{class:'hh',style:'margin:0'}, 'Morning report · '+accDay(r.day)), h('span',{class:'meta',style:'margin:0'}, 'Checks TikTok\'s '+accDay(r.covers)+' · made '+fmtDateTime(r.made_at))),
+      h('p',{class:r.needs_you ? 'accline bad' : 'accline',style:'margin:8px 0 6px'}, h('b',{}, r.headline || '')),
+      r.note ? h('ul',{class:'accnote'}, r.note.split('\n').map(l=>l.replace(/^[-*•]\s*/,'').trim()).filter(Boolean).map(l=>h('li',{}, l)))
+        : h('p',{class:'hint',style:'margin:0'}, f.note_error ? 'Claude could not write a note this time, so here are the checks.' : ''),
+      again);
+    const checks = flags.length ? h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Checks'),
+      flags.map(x=>h('div',{class:'hrow2'}, h('span',{}, x.text), h('b',{class:x.hard ? 'accbad' : 'meta'}, x.hard ? 'Needs you' : 'Worth a look')))) : null;
+    const day = h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'},'TikTok\'s '+accDay(r.covers)),
+      row('Sales', D.sales, usual('sales')),
+      row('TikTok fees', D.fees, pctTxt(D.fee_pct, N.fee_pct)+' of sales'),
+      row('Shipping labels', D.labels, (D.labelled_orders||0)+' orders'+(D.label_avg!=null ? ' · '+money(-D.label_avg)+' each'+(N.label_avg!=null ? ' (usual '+money(round2(-N.label_avg))+')' : '') : '')),
+      row('Shipping buyers paid', D.buyer_shipping, D.return_shipping ? 'Return shipping '+money(round2(D.return_shipping)) : ''),
+      row('Refunds', D.refunds, (D.refund_lines||0)+' orders · '+pctTxt(D.refund_pct, N.refund_pct)),
+      D.adjustments ? row('Adjustments', D.adjustments, Object.entries(D.adjustment_types||{}).map(([k,v])=>k.replace(/_/g,' ')+' '+money(round2(v))).join(' · ')) : null,
+      row('Reserve held', -num((f.reserve||{}).held), 'Released '+money(round2(num((f.reserve||{}).released)))+' · '+money(round2(num((f.reserve||{}).held_now)))+' held in all'),
+      h('div',{class:'hrow2 ttpaid'}, h('b',{},'= Paid to you'), h('b',{}, money(round2(num(D.settlement))))));
+    const ow = f.owed || {}, deps = (f.deposits && f.deposits.length) ? f.deposits.map(d=>({when:d.paid || d.created, amount:d.amount, n:d.statements, diff:d.diff, status:d.status}))
+      : (f.deposits_by_statement||[]).map(d=>({when:d.paid, amount:d.payable, n:d.statements}));
+    const money2 = h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Money coming to you'),
+      row('TikTok still owes you', ow.payable, (ow.statements||0)+' statement'+(ow.statements==1?'':'s')+' not paid yet'+(ow.typical_days_to_pay!=null ? ' · usually paid within '+Math.max(1, Math.ceil(ow.typical_days_to_pay))+' day'+(Math.ceil(ow.typical_days_to_pay)>1?'s':'') : '')),
+      (ow.late||[]).filter(x=>Math.abs(num(x.payable))>=1).slice(0,6).map(x=>row('Not paid: '+accDay(x.day), x.payable, String(x.status||'').toLowerCase())),
+      deps.length ? h('div',{class:'meta',style:'margin:8px 0 2px'},'Bank deposits') : null,
+      deps.slice(0,8).map(d=>row(fmtDateTime(d.when), d.amount, (d.n ? d.n+' statement'+(d.n==1?'':'s') : '')+(d.diff!=null && Math.abs(d.diff)>0.01 ? ' · off by '+money(d.diff) : d.n ? ' · matches' : '')+(d.status && !/paid/i.test(d.status) ? ' · '+String(d.status).toLowerCase() : ''))));
+    const ck = f.check || {}, off = ck.off || [];
+    const tie = h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Payouts checked'),
+      h('p',{style:'margin:0'}, off.length ? off.length+' of '+ck.checked+' statements do not match their order lines.' : (ck.checked==1 ? 'The 1 statement from the last 90 days matches its order lines to the cent.' : 'All '+fmtN(ck.checked||0)+' statements from the last 90 days match their order lines to the cent.')),
+      ck.no_lines ? h('p',{class:'hint',style:'margin:4px 0 0'}, fmtN(ck.no_lines)+' more have no order lines from TikTok (a charge or fee on its own), so there is nothing to check them against.') : null,
+      off.slice(0,6).map(x=>row(accDay(x.day), x.diff, 'Statement '+money(x.settlement)+' · lines '+money(x.lines_total))),
+      (f.statements_of_day||[]).some(x=>!x.lines_pulled || x.status!=='PAID') ? h('p',{class:'hint',style:'margin:6px 0 0'}, accDay(r.covers)+' is still being paid or its order lines are still coming in, so it may change.') : null);
+    const orderRows = (title, list, label)=>list && list.length ? h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'}, title),
+      list.map(o=>h('button',{class:'hrow2 ttlink',type:'button',onclick:()=>openTikTokOrder(tt, o.order_id)}, h('span',{}, 'Order '+o.order_id, h('small',{class:'meta ttsub'}, label(o))), h('span',{class:'ttamt'}, amt(o.refund!=null ? o.refund : o.cost), h('i',{'aria-hidden':'true'},'›'))))) : null;
+    const past = list.length>1 ? h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Earlier reports'),
+      list.filter(x=>x!==r).slice(0,14).map(x=>h('button',{class:'hrow2 ttlink',type:'button',onclick:()=>draw(list, x.day)}, h('span',{}, accDay(x.day), h('small',{class:'meta ttsub'}, x.headline||'')), h('span',{class:'ttamt'}, x.needs_you ? h('b',{class:'accbad'},'!') : null, h('i',{'aria-hidden':'true'},'›'))))) : null;
+    box.replaceChildren(h('div',{class:'ttgrid'}, h('div',{}, head, checks, day), h('div',{}, money2, tie,
+      orderRows('Orders with more than one label', (f.multi_label_orders||{}).list, o=>o.labels+' labels'),
+      orderRows('Biggest refunds', f.biggest_refunds, ()=>'Refund'), past)));
+  };
+  accLoad(tt).then(list=>draw(list)).catch(e=>box.replaceChildren(h('p',{class:'empty'}, e.message)));
+  return box;
+}
 const ttTime = r => new Date(r.at || r.statement_time).getTime();
 // TikTok's calendar is UTC: a local day's start as that same date's UTC midnight, and a time shown on its UTC date.
 const ttUtcBound = t => { if (!(t > 0) || !isFinite(t)) return t; const d = new Date(t); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
@@ -2954,7 +3034,7 @@ function renderTikTok(b){
     // Tabs jump straight to one part of the report; the one picked stays picked when the page is redrawn.
     // The goal's daily sales load once per page, only when the Overview or Goal tab needs them.
     let goalDays = null; const goalP = ()=>goalDays || (goalDays = (()=>{ const g = ttGoal(); return tt.dailySales(utcOf(g.start), utcOf(g.end)+DAY); })());
-    const views = [['overview','Overview'],['goal','Goal']].concat(secs.map(s=>[s.id, s.title]), secs.reference.length ? [['reference','For reference']] : [],
+    const views = [['overview','Overview'],['goal','Goal'],['accountant','Accountant']].concat(secs.map(s=>[s.id, s.title]), secs.reference.length ? [['reference','For reference']] : [],
       stmts.length ? [['payouts','Payouts']] : [], [['orders','Orders']]);
     const tabs = h('div',{class:'chips tttabs',role:'tablist'}), view = h('div',{});
     const show = k=>{
@@ -2976,13 +3056,14 @@ function renderTikTok(b){
           Math.abs(gap)>=0.01 ? h('p',{class:'hint',style:'margin:6px 0 0'}, 'TikTok\'s breakdown does not add up to the payout by '+money(Math.abs(gap))+'.') : null);
         const bk = buckets(rep.days.map(d=>{ const [y,m,dd] = String(d.day).split('-').map(Number); return {t:new Date(y, m-1, dd).getTime(), v:num(d.paid)}; }), b);
         const biggest = secs.filter(s=>s.id!=='sales').flatMap(s=>s.lines.map(e=>Object.assign({title:s.title}, e))).filter(e=>e.v<0).sort((a,b)=>a.v-b.v).slice(0,6);
-        const right = h('div',{}, ttGoalCard(goalP(), true, ()=>show('goal')), stmtCard(), checkCard(), bk.rows.length>1 ? bucketChart('Paid to you', bk, v=>money(round2(v))) : null,
+        const right = h('div',{}, ttAccountantCard(tt, ()=>show('accountant')), ttGoalCard(goalP(), true, ()=>show('goal')), stmtCard(), checkCard(), bk.rows.length>1 ? bucketChart('Paid to you', bk, v=>money(round2(v))) : null,
           biggest.length ? h('div',{class:'row wide ttcard'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Biggest costs'),
             biggest.map(e=>h('button',{class:'hrow2 ttlink',type:'button',onclick:()=>show(e.sec)}, h('span',{}, e.label, h('small',{class:'meta ttsub'}, e.title+(rev>0 ? ' · '+pct(e.v) : ''))), h('span',{class:'ttamt'}, amt(e.v), h('i',{'aria-hidden':'true'},'›'))))) : null,
           compare());
         return [h('div',{class:'ttgrid'}, sum, right)];
       }
       if (k==='goal') return [ttGoalCard(goalP(), false)];
+      if (k==='accountant') return [ttAccountant(tt)];
       const sec = secs.find(s=>s.id===k);
       if (sec) return [ttSectionCard(sec, rev, true)];
       if (k==='reference') return [ttRefCard(secs.reference)];

@@ -671,7 +671,14 @@ async function loadMemberships(){
     .sort((a, b) => a.company.name.localeCompare(b.company.name));
   return S.memberships;
 }
+function showClosed(){
+  gate(h('div', {class:'gcard'}, h('h2', {}, 'Stockroom is invite-only'),
+    h('p', {}, 'Stockroom isn\u2019t taking new businesses right now. If you work for a business that uses it, open the invite link they sent you.'),
+    S.memberships.length ? h('button', {class:'glink', type:'button', onclick:() => afterSignIn()}, 'Back') : null,
+    h('button', {class:'glink', type:'button', style:'display:block', onclick:signOut}, 'Sign out (' + (S.user.email || '') + ')')));
+}
 function showCreateCompany(first){
+  if (!S.canCreate) return showClosed();
   const name = h('input', {type:'text', required:true, maxlength:'80', autocomplete:'organization', placeholder:'e.g. Superior Supply'});
   const m = msgEl(); const go = h('button', {class:'btn primary', type:'submit'}, 'Create company');
   gate(h('div', {class:'gcard'},
@@ -696,7 +703,7 @@ function showPicker(){
       h('img', {src: mb.company.logo || monogram(mb.company.name), alt:''}),
       h('div', {}, h('b', {}, mb.company.name), h('small', {}, ROLES[mb.role].label)))),
     S.isSupport ? h('button', {class:'btn', type:'button', style:'margin-top:8px', onclick:showSupportList}, 'Support: open any company') : null,
-    h('button', {class:'glink', type:'button', onclick:() => showCreateCompany(false)}, '+ Add a company'),
+    S.canCreate ? h('button', {class:'glink', type:'button', onclick:() => showCreateCompany(false)}, '+ Add a company') : null,
     h('button', {class:'glink', type:'button', style:'display:block', onclick:signOut}, 'Sign out')));
 }
 async function showSupportList(){
@@ -750,6 +757,7 @@ async function afterSignIn(){
     return;
   }
   try { S.isSupport = (await sb.rpc('is_platform_admin')).data === true; } catch(e){ S.isSupport = false; }
+  try { S.canCreate = S.isSupport || (await sb.rpc('signups_open')).data === true; } catch(e){ S.canCreate = S.isSupport; }
   const last = lsGet(LS_COMPANY);
   if (S.isSupport && last && !list.some(x => x.company.id === last)){ await enterSupport(last); return; }
   if (!list.length){ if (S.isSupport) showPicker(); else showCreateCompany(true); return; }
@@ -970,7 +978,7 @@ async function openAccount(){
   parts.push(h('div', {class:'sec'}, 'You'),
     h('p', {style:'margin:0 0 10px;font-size:14px'}, S.user.email || ''),
     h('div', {class:'foot'},
-      h('button', {class:'btn', type:'button', onclick:() => { close(); showSwitch(); }}, S.memberships.length > 1 || S.isSupport ? 'Switch company' : 'Add a company'),
+      S.memberships.length > 1 || S.isSupport || S.canCreate ? h('button', {class:'btn', type:'button', onclick:() => { close(); showSwitch(); }}, S.memberships.length > 1 || S.isSupport ? 'Switch company' : 'Add a company') : null,
       h('button', {class:'btn danger', type:'button', onclick:signOut}, 'Sign out')),
     S.role !== 'owner' && !S.support ? h('button', {class:'linkdanger', type:'button', style:'margin-top:10px', onclick: async () => {
       if (!confirm('Leave ' + S.company.name + '? You will lose access until someone invites you again.')) return;

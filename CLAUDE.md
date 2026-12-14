@@ -20,6 +20,7 @@ A multi-company inventory, orders and sales web app, live at https://stockroomin
   - `settings/*` documents are writable by owner/admin only. `settings/stockx` is readable by owner/admin only.
   - Changes are broadcast on the private Realtime topic `company:<id>`.
   - Photos are stored at `photos/<company id>/<random>.jpg`.
+  - Closed sign-ups: `create_company` works only for support (`platform_admins`) unless `signup_settings.open` is true (changed only in the SQL editor; migration `20261216000000_closed_signups.sql`). The app asks `signups_open()` and shows "Stockroom is invite-only" (`showClosed`) instead of the company form. Invites and order-portal sign-ups still work. The dev server and the security test open sign-ups to set up companies.
   - Support access: users in `platform_admins` (added only via the SQL editor) act as `admin` in any company through `my_role`. `support_open` logs each visit to `support_log`, which the company's owner and admins can read.
 - Bring in stock (`openBringIn` in `index.html`): CSV/Excel import (SheetJS loaded from cdnjs on demand) and invoice scanning, both feeding `openInvoiceReview`. New items get `source:'invoice'` and show "Needs photo & price" until they have a photo and price.
   - Scanning goes through the `invoices` runtime in `js/backend.js` to the edge function `supabase/functions/scan-invoice` (Claude Opus 5.5 with structured output). The function is deployed by the owner from the dashboard and holds the `ANTHROPIC_API_KEY` secret.

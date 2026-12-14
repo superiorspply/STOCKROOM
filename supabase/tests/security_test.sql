@@ -27,6 +27,8 @@ insert into auth.users values
  ('00000000-0000-0000-0000-0000000000a1', 'staff@a.com'), ('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com'),
  ('00000000-0000-0000-0000-0000000000a3', 'admin@a.com'), ('00000000-0000-0000-0000-0000000000ff', 'support@stockroom.test');
 
+-- Sign-ups are closed in production; the tests open them to set up companies, and close them again further down.
+update public.signup_settings set open = true;
 set role authenticated;
 -- Owner A creates company A; owner B creates company B.
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
@@ -571,6 +573,26 @@ select t.as_user('00000000-0000-0000-0000-0000000000d1', 'newbiz@shop.com');
 select t.works($$select public.create_company('New Biz')$$, 'someone who never used a portal can still create a company');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select t.works($$select public.create_company('Acme Two')$$, 'a company member can still create another company');
+-- Closed sign-ups: nobody but support can create a company; members, invites and other companies carry on.
+reset role;
+update public.signup_settings set open = false;
+insert into auth.users values ('00000000-0000-0000-0000-0000000000d2', 'stranger@shop.com');
+insert into public.platform_admins(user_id) values ('00000000-0000-0000-0000-0000000000ff') on conflict do nothing;
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-0000000000d2', 'stranger@shop.com');
+select t.ok(public.signups_open() = false, 'closed sign-ups: the app is told sign-ups are closed');
+select t.fails($$select public.create_company('Stranger Co')$$, 'closed sign-ups: a new person cannot create a company');
+select t.fails('select * from public.signup_settings', 'closed sign-ups: the switch cannot be read from the app');
+select t.fails($$update public.signup_settings set open = true$$, 'closed sign-ups: the switch cannot be flipped from the app');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.fails($$select public.create_company('Acme Three')$$, 'closed sign-ups: an existing owner cannot create another company');
+select t.ok(t.count('select * from public.docs where coll = ''items''') > 0, 'closed sign-ups: an existing owner still reads their data');
+select t.works($$select public.create_invite((select v::uuid from ids where k='A'), 'staff')$$, 'closed sign-ups: an existing owner can still invite their team');
+select t.as_user('00000000-0000-0000-0000-0000000000ff', 'support@stockroom.test');
+select t.works($$select public.create_company('Support Made')$$, 'closed sign-ups: support can still create a company');
+reset role;
+update public.signup_settings set open = true;
+set role authenticated;
 select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select public.portal_account_set((select v::uuid from ids where k='A'), '00000000-0000-0000-0000-0000000000c1', 'blocked');

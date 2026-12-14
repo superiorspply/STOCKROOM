@@ -50,6 +50,7 @@ do $$ begin if not exists (select 1 from pg_roles where rolname = 'authenticator
   create role authenticator login noinherit password '${PG_PASS}'; end if; end $$;
 grant anon, authenticated, service_role to authenticator;
 ` + mig + `
+update public.signup_settings set open = true;  -- production is closed to new businesses; the tests sign up freely
 grant usage on schema auth, realtime, storage to service_role;
 grant all on all tables in schema auth, realtime, storage, public to service_role;
 grant all on all sequences in schema auth, realtime, storage, public to service_role;

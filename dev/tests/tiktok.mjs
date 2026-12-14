@@ -156,7 +156,7 @@ try {
   await P.locator('.tttabs').getByRole('tab', {name:'Overview', exact:true}).click();
   const accCard = await P.locator('.ttcard').filter({has:P.locator('.hh', {hasText:/^Accountant$/})}).first().textContent();
   check(accCard.includes('first morning report comes tomorrow'), 'the overview says when the first report comes (' + accCard + ')');
-  await P.locator('.tttabs').getByRole('tab', {name:'Accountant', exact:true}).click();
+  await P.locator('.tabs').getByRole('tab', {name:'Accountant'}).click();
   await P.getByRole('button', {name:'Make today\'s report now'}).click();
   await P.getByText('Mock accountant: all payouts add up.').waitFor({timeout:15000});
   const rep = await P.locator('.ttgrid').first().textContent();
@@ -168,12 +168,21 @@ try {
   const facts = JSON.stringify(sent.body && sent.body.messages);
   check(/Stockroom accountant/.test(JSON.stringify(sent.body.system)) && facts.includes('statements_checked') && facts.includes('usual_day') && !facts.includes('access_token'), 'Claude gets the worked-out figures and checks, nothing else');
   await P.screenshot({path:'/tmp/stockroom-accountant.png', fullPage:true});
+  await P.setViewportSize({width:1280, height:900}); await P.waitForTimeout(400);
+  await P.screenshot({path:'/tmp/stockroom-accountant-desk.png'});
+  await P.setViewportSize({width:430, height:900});
   const cronRun = await (await acc({'x-cron-secret':cronSecret})).json();
   check(cronRun.waiting || (Array.isArray(cronRun.reports) && cronRun.reports.length === 0), 'the morning job makes one report a day: today\'s is already made (' + JSON.stringify(cronRun) + ')');
   psql("delete from public.tiktok_accountant_reports");
   const cronRun2 = await (await acc({'x-cron-secret':cronSecret})).json();
   check(cronRun2.waiting || (cronRun2.reports || []).some(r => r.headline && !r.error), 'the morning job makes the report when there is none for today (' + JSON.stringify(cronRun2) + ')');
-  await P.locator('.tttabs').getByRole('tab', {name:'Overview', exact:true}).click();
+  await P.locator('.tabs').getByRole('tab', {name:'Reports'}).click();
+  await P.getByRole('button', {name:'TikTok Shop'}).click();
+  const headCard = P.locator('.ttcard').filter({hasText:'Mock accountant'});
+  check(await headCard.first().waitFor({timeout:10000}).then(() => true, () => false), 'the TikTok overview shows the latest report\'s headline (' + (await P.locator('.ttcard').allTextContents()).map(t => t.slice(0, 60)).join(' | ') + ')');
+  await headCard.first().click();
+  check(await P.locator('.tabs [data-tab="accountant"][aria-selected="true"]').waitFor({timeout:5000}).then(() => true, () => false), 'the overview card opens the Accountant tab');
+  await P.locator('.tabs').getByRole('tab', {name:'Reports'}).click();
 
   P.once('dialog', d => d.accept());
   await P.getByRole('button', {name:'Disconnect'}).click();

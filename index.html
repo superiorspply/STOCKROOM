@@ -314,10 +314,8 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .sizegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:8px}
 .szc{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600;text-align:center}
 .szc input{width:100%;padding:9px 4px;text-align:center;border:1px solid var(--line);border-radius:12px;background:#0b0b0d;color:var(--ink);font-size:16px;min-width:0}
-.szpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px}
-.szbtn{display:flex;flex-direction:column;align-items:center;gap:2px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:12px;padding:10px 4px;cursor:pointer;font:inherit}
-.szbtn b{font-size:17px}.szbtn span{font-size:12px;color:var(--muted)}.szbtn i{font-style:normal;font-size:11.5px;font-weight:600;color:var(--accent-text)}
-.szbtn.on{border-color:var(--accent);background:var(--accent-soft)}
+.szq b{font-size:15px;color:var(--ink)}.szq span{font-weight:500;font-size:11.5px}
+.szq.on input{border-color:var(--accent);background:var(--accent-soft)}
 .szline{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}.szchip{font-size:12px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:2px 8px;white-space:nowrap}
 .hero{background:linear-gradient(180deg,var(--surface),#0e0e11);border:1px solid var(--line);border-radius:22px;padding:16px 14px 14px;margin-bottom:12px}
 .hhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hbig{font-size:36px;font-weight:700;letter-spacing:-.02em;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -3752,7 +3750,9 @@ const cartItem = ln => state.items.find(i=>i.id===ln.id);
 // A line sold by the case has per (pieces in one case). Its qty is still in pieces; its typed price (priceVal) is per case.
 const cartPer = ln => !ln.custom && int(ln.per)>1 ? int(ln.per) : 0;
 const caseItem = it => !!it && int(it.caseQty)>1 && !isSized(it);
-const cartPrice = ln => { if (ln.custom) return num(ln.priceVal); const it = cartItem(ln); if (!it) return 0; const per = cartPer(ln); if (ln.touched) return per ? num(ln.priceVal)/per : num(ln.priceVal); return ln.level==='auto' ? priceFor(it, int(ln.qty)||1) : tierPrices(it)[ln.level]; };
+const cartPrice = ln => { if (ln.custom) return num(ln.priceVal); const it = cartItem(ln); if (!it) return 0; const per = cartPer(ln); if (ln.touched) return per ? num(ln.priceVal)/per : num(ln.priceVal); return ln.level==='auto' ? priceFor(it, cartAutoQty(ln)||1) : tierPrices(it)[ln.level]; };
+// A shoe's sizes are one product in the cart (one line per size underneath), so its Auto price counts every size together.
+const cartAutoQty = ln => { const it = cartItem(ln); return it && isSized(it) ? inCartQty(it.id) : int(ln.qty); };
 const cartCasePrice = ln => ln.touched ? num(ln.priceVal) : round4(cartPrice(ln)*cartPer(ln));
 const cartLineTotal = ln => { const per = cartPer(ln); return per ? round2(int(ln.qty)/per*cartCasePrice(ln)) : round2(int(ln.qty)*cartPrice(ln)); };
 const cartUnits = () => state.cart.lines.reduce((a,l)=>a+int(l.qty),0);
@@ -3789,6 +3789,33 @@ function addSize(it, size){
     state.cart.lines.push({uid:++state.cart.uid, id:it.id, size, qty:String(per || 1), per, level:'auto', touched:false, priceVal:''}); }
   drawCart(); return true;
 }
+// Sets how many of one size are in the cart: adds the size's line, changes it, or takes it out at 0.
+// A new size copies the price settings of the item's other sizes (or of like), and goes among them in size order.
+function setCartSize(it, size, n, like){
+  const C = state.cart; const i = C.lines.findIndex(l=>l.id===it.id && l.size===size);
+  if (n>0){
+    if (i>=0){ C.lines[i].qty = String(n); return; }
+    const last = C.lines.map(l=>l.id).lastIndexOf(it.id); const p = like || C.lines[last] || {};
+    const before = C.lines.findIndex(l=>l.id===it.id && sizeCmp(size, l.size) < 0);
+    C.lines.splice(before>=0 ? before : last>=0 ? last+1 : C.lines.length, 0, {uid:++C.uid, id:it.id, size, qty:String(n), per:0, level:p.level||'auto', touched:!!p.touched, priceVal:p.touched ? p.priceVal : '', needPrice:!!p.needPrice});
+  } else if (i>=0) C.lines.splice(i,1);
+}
+// One box per size: type how many of each. Sizes with nothing typed stay out of the cart.
+function sizeQtyGrid(it, entries, onChange){
+  return h('div',{class:'sizegrid'}, entries.map(([k,v])=>{
+    const n = state.cart.lines.filter(l=>l.id===it.id && l.size===k).reduce((a,l)=>a+int(l.qty),0);
+    const box = h('input',{type:'number',min:'0',max:String(v),step:'1',inputmode:'numeric',placeholder:'0',value:n ? String(n) : '','aria-label':(k==='Unsized' ? 'Unsized' : 'Size '+k)+', '+v+' left'});
+    const cell = h('label',{class:'szc szq'+(n ? ' on' : '')}, h('b',{}, k==='Unsized' ? 'Unsized' : k), box, h('span',{}, v+' left'));
+    box.addEventListener('input', ()=>{
+      let q = Math.max(0, int(box.value));
+      if (q > v){ q = v; box.value = String(v); toast('Only '+v+' in stock'+(k!=='Unsized' ? ' in size '+k : '')+'.'); }
+      setCartSize(it, k, q); cell.classList.toggle('on', q>0); onChange();
+    });
+    return cell;
+  }));
+}
+// Sizes in stock, plus any size already in the cart that has since sold out (so it can be taken out).
+const cartSizeEntries = it => { const e = sizeEntries(it); const extra = state.cart.lines.filter(l=>l.id===it.id && !e.some(x=>x[0]===l.size)).map(l=>[l.size, 0]); return e.concat(extra).sort((a,b)=>sizeCmp(a[0],b[0])); };
 function addToCart(it){
   if (!(it.qty>0)){ toast('This item is sold out.'); return; }
   if (!isSized(it)){ if (addSize(it, '') && !document.getElementById('cartDock')) toast('Added '+it.sku+' to cart'); return; }
@@ -3797,17 +3824,12 @@ function addToCart(it){
   openSizePicker(it);
 }
 function openSizePicker(it){
-  const grid = h('div',{class:'szpick'}); const sum = h('p',{class:'hint',style:'margin:12px 0 0'});
-  const draw = ()=>{
-    const cur = state.items.find(i=>i.id===it.id) || it;
-    grid.replaceChildren(...sizeEntries(cur).map(([k,v])=>{ const n = state.cart.lines.filter(l=>l.id===cur.id && l.size===k).reduce((a,l)=>a+int(l.qty),0);
-      return h('button',{class:'szbtn'+(n ? ' on' : ''),type:'button','aria-label':(k==='Unsized' ? 'Unsized' : 'Size '+k)+', '+v+' left'+(n ? ', '+n+' in cart' : ''),onclick:()=>{ if (addSize(cur, k)) draw(); }},
-        h('b',{}, k), h('span',{}, v+' left'), n ? h('i',{}, n+' in cart') : null); }));
-    const n = inCartQty(cur.id); sum.textContent = n ? n+' in the cart. Tap a size again to add another pair.' : 'Tap each size to add it. Tap again to add more of the same size.';
-  };
-  draw();
+  const sum = h('p',{class:'hint',style:'margin:12px 0 0'});
+  const say = ()=>{ const n = inCartQty(it.id), k = state.cart.lines.filter(l=>l.id===it.id).length; sum.textContent = n ? n+' in the cart across '+k+' size'+(k===1 ? '' : 's')+'.' : 'Type how many of each size. Leave a size empty to skip it.'; };
+  const grid = sizeQtyGrid(it, cartSizeEntries(it), ()=>{ say(); drawCart(); });
+  say();
   const done = h('button',{class:'btn primary',type:'button',style:'width:100%;margin-top:14px',onclick:()=>{ closeSheet(); const c = inCartQty(it.id); if (c && !document.getElementById('cartDock')) toast(c+' of '+it.sku+' in cart'); }},'Done');
-  openSheet('Pick sizes · '+it.sku, h('div',{}, h('p',{style:'margin:0 0 10px'}, h('b',{}, it.name)), grid, sum, done), {noFocus:true});
+  openSheet('Pick sizes · '+it.sku, h('div',{}, h('p',{style:'margin:0 0 10px'}, h('b',{}, it.name), SIZE_SHORT[it.sizeType] ? h('span',{class:'hint',style:'display:inline'}, ' · '+SIZE_SHORT[it.sizeType]+' sizes') : null), grid, sum, done));
 }
 function cartPanel(withTitle){
   const C = state.cart; const refs = new Map();
@@ -3848,7 +3870,9 @@ function cartPanel(withTitle){
   const note = h('input',{type:'text',placeholder:'Optional note',autocomplete:'off',value:C.note});
   const dateIn = h('input',{type:'date',value:C.date || localDay(nowIso()),max:localDay(nowIso())});
   dateIn.addEventListener('change', ()=>{ C.date = dateIn.value===localDay(nowIso()) ? '' : dateIn.value; });
+  const groupUpd = [];
   const recalc = ()=>{
+    groupUpd.forEach(f=>f());
     C.lines.forEach(ln=>{ const r = refs.get(ln.uid); const p = cartPrice(ln); if (r){ if (!ln.touched) r.price.value = String(r.per ? cartCasePrice(ln) : p); r.total.textContent = money(cartLineTotal(ln));
       if (r.pcs) r.pcs.textContent = fmtN(int(ln.qty))+' pieces ('+fmtN(r.per)+' per case)'+(int(ln.qty) ? ' · '+money(round4(cartCasePrice(ln)/r.per))+' each' : ''); } });
     const sh = num(ship.value), u = cartUnits();
@@ -3856,7 +3880,32 @@ function cartPanel(withTitle){
     updateCartBar();
   };
   ship.addEventListener('input', ()=>{ C.ship = ship.value; recalc(); }); note.addEventListener('input', ()=>{ C.note = note.value; });
+  // A shoe with sizes is one card: a box per size, one price for all of them.
+  const sizedCard = it => {
+    const mine = ()=>C.lines.filter(l=>l.id===it.id);
+    const f = mine()[0]; const g = {level:f.level||'auto', touched:!!f.touched, priceVal:f.priceVal, needPrice:!!f.needPrice};
+    const tp = tierPrices(it);
+    const each = ()=>g.touched ? num(g.priceVal) : g.level==='auto' ? priceFor(it, inCartQty(it.id)||1) : tp[g.level];
+    const price = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:g.needPrice && !g.touched ? '' : String(each()),placeholder:g.needPrice ? 'Set price' : null});
+    const curLvl = ()=>g.touched ? 'custom' : g.level;
+    const chipBtns = [['auto','Auto'],['small','Small '+money(tp.small)],['medium','Medium '+money(tp.medium)],['large','Large '+money(tp.large)]].map(([k,l])=>h('button',{class:'chip',type:'button','data-lv':k,'aria-pressed':String(curLvl()===k),onclick:()=>{ g.level = k; g.touched = false; mine().forEach(x=>{ x.level = k; x.touched = false; }); chipBtns.forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.lv===k))); recalc(); }}, l));
+    price.addEventListener('input', ()=>{ g.touched = true; g.priceVal = price.value; mine().forEach(x=>{ x.touched = true; x.priceVal = price.value; }); chipBtns.forEach(b=>b.setAttribute('aria-pressed','false')); recalc(); });
+    const total = h('b',{}); const count = h('span',{class:'hint'});
+    groupUpd.push(()=>{ if (!g.touched && !g.needPrice) price.value = String(each());
+      const n = inCartQty(it.id), k = mine().length; count.textContent = n+' total'+(k>1 ? ' in '+k+' sizes' : '');
+      total.textContent = money(round2(mine().reduce((a,l)=>a+cartLineTotal(l),0))); });
+    const grid = sizeQtyGrid(it, cartSizeEntries(it), ()=>{ mine().forEach(x=>{ x.level = g.level; x.touched = g.touched; x.priceVal = g.priceVal; x.needPrice = g.needPrice; }); recalc(); saveCart(); });
+    return h('div',{class:'cline'},
+      h('div',{style:'display:flex;justify-content:space-between;gap:8px;align-items:flex-start'}, h('div',{}, h('span',{class:'sku'}, it.sku), ' ', h('b',{}, it.name)),
+        h('button',{class:'icon-btn',type:'button','aria-label':'Remove '+it.name,onclick:()=>{ C.lines = C.lines.filter(l=>l.id!==it.id); drawCart(); }},'×')),
+      h('div',{class:'lbl'}, (isApparel(it) ? 'Sizes' : (SIZE_SHORT[it.sizeType]||"Men's")+' sizes')+' · how many of each'), grid,
+      h('div',{style:'margin-top:8px'}, field('Price each ($)', price)),
+      h('div',{class:'lbl'},'Price level'), h('div',{class:'chips lvchips'}, chipBtns),
+      h('div',{style:'display:flex;justify-content:space-between;align-items:center;margin-top:2px'}, count, h('span',{}, 'Line total ', total)));
+  };
+  const shown = new Set();
   const lines = C.lines.map(ln=>{
+    if (!ln.custom){ const it = cartItem(ln); if (it && isSized(it)){ if (shown.has(it.id)) return null; shown.add(it.id); return sizedCard(it); } }
     if (ln.custom){
       const nm = h('input',{type:'text',placeholder:'What did you sell?',autocomplete:'off',value:ln.name});
       const qty = h('input',{type:'number',min:'1',step:'1',inputmode:'numeric',value:String(ln.qty)});
@@ -3874,7 +3923,7 @@ function cartPanel(withTitle){
         showCost() ? field('Cost each ($, optional)', cost, 'Used for profit. Not tracked in stock.') : null,
         h('div',{style:'text-align:right;margin-top:2px'}, 'Line total ', total));
     }
-    const it = cartItem(ln); if (!it) return null; const sn = isSized(it); const per = cartPer(ln);
+    const it = cartItem(ln); if (!it) return null; const per = cartPer(ln);
     const qty = h('input',{type:'number',min:'1',step:'1',inputmode:'numeric',value:per ? String(int(ln.qty)/per) : String(ln.qty)});
     const price = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:ln.needPrice && !ln.touched ? '' : String(per ? cartCasePrice(ln) : cartPrice(ln)),placeholder:ln.needPrice ? 'Set price' : null});
     const tp = tierPrices(it); const lvMul = per || 1;
@@ -3891,17 +3940,13 @@ function cartPanel(withTitle){
     const chipBtns = [['auto','Auto'],['small','Small '+money(tp.small*lvMul)],['medium','Medium '+money(tp.medium*lvMul)],['large','Large '+money(tp.large*lvMul)]].map(([k,l])=>h('button',{class:'chip',type:'button','data-lv':k,'aria-pressed':String(curLvl()===k),onclick:()=>{ ln.level = k; ln.touched = false; chipBtns.forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.lv===k))); recalc(); }}, l));
     const lvl = h('div',{class:'chips lvchips'}, chipBtns);
     const total = h('b',{});
-    const szSel = sn ? h('select',{}, sizeEntries(it).map(([k,v])=>h('option',{value:k},(k==='Unsized' ? 'Unsized' : 'Size '+k)+' ('+v+' left)'))) : null; if (szSel) szSel.value = ln.size;
     qty.addEventListener('input', ()=>{ ln.qty = per ? String(int(qty.value)*per) : qty.value; recalc(); });
     price.addEventListener('input', ()=>{ ln.touched = true; ln.priceVal = price.value; chipBtns.forEach(b=>b.setAttribute('aria-pressed','false')); recalc(); });
-    if (szSel) szSel.addEventListener('change', ()=>{ const dup = C.lines.find(l=>l!==ln && l.id===ln.id && l.size===szSel.value); if (dup){ dup.qty = String(int(dup.qty)+int(ln.qty)); C.lines.splice(C.lines.indexOf(ln),1); drawCart(); } else ln.size = szSel.value; });
-    const freeSize = sn ? sizeEntries(it).map(e=>e[0]).find(k=>!C.lines.some(l=>l.id===it.id && l.size===k)) : null;
-    const moreSz = freeSize ? h('button',{class:'linkbtn',type:'button',onclick:()=>{ C.lines.splice(C.lines.indexOf(ln)+1, 0, {uid:++C.uid, id:it.id, size:freeSize, qty:'1', level:ln.level, touched:false, priceVal:''}); drawCart(); }},'+ Another size') : null;
     refs.set(ln.uid, {price, total, pcs:pcsEl, per});
     return h('div',{class:'cline'},
       h('div',{style:'display:flex;justify-content:space-between;gap:8px;align-items:flex-start'}, h('div',{}, h('span',{class:'sku'}, it.sku), ' ', h('b',{}, it.name)),
         h('button',{class:'icon-btn',type:'button','aria-label':'Remove '+it.name,onclick:()=>{ C.lines.splice(C.lines.indexOf(ln),1); drawCart(); }},'×')),
-      szSel ? field('Size', szSel) : null, moreSz, modeBox,
+      modeBox,
       h('div',{class:'grid2'}, field(per ? 'Cases' : 'Quantity', qty), field(per ? 'Price per case ($)' : 'Price each ($)', price)), pcsEl,
       h('div',{class:'lbl'},'Price level'), lvl,
       h('div',{style:'text-align:right;margin-top:2px'}, 'Line total ', total));

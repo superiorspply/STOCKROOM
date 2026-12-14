@@ -39,7 +39,7 @@ async function signUp(p, email, url){
 async function addItem(p, name, qty, price, photo){
   await p.getByRole('tab', {name:'Inventory'}).click();
   await p.locator('#fab').click();
-  await p.getByLabel('Category').selectOption({label:'Other products'});
+  await p.getByLabel(/^Category/).selectOption({label:'Other products'});
   await p.getByLabel('Item name').fill(name);
   await p.getByLabel('Quantity').fill(String(qty));
   await p.getByLabel(/^Small order price/).fill(String(price));

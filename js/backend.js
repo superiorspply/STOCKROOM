@@ -230,6 +230,27 @@ function makeDb(cid){
         }
       };
     },
+    // Takes units out of items (qty > 0) or puts them back (qty < 0) in one step in the database, so two people
+    // selling at once can't lose a change: [{id, qty, size}]. Fails with code 'stock' and a message to show when
+    // there isn't enough, and then nothing changes.
+    async takeStock(takes){
+      const {data:got, error} = await sb.rpc('stock_take', {cid, takes});
+      if (error){
+        if (error.code === 'P0001' || error.code === 'P0002'){ const x = new Error(error.message); x.code = 'stock'; throw x; }
+        throw appError(error);
+      }
+      // Another device's sale may already have arrived here as a live update: keep whichever is newer.
+      for (const [id, v] of Object.entries(got || {})){
+        const cur = collMap('items').get(id);
+        if (!cur || !cur.updatedAt || String(v.updatedAt || '') >= String(cur.updatedAt)) apply('items', id, v);
+      }
+    },
+    // The next invoice number (INV-0001, ...), handed out once by the database.
+    async nextInvoiceNo(){
+      const {data:no, error} = await sb.rpc('next_invoice_no', {cid});
+      if (error) throw appError(error);
+      return no;
+    },
     ready: started
   };
 }

@@ -13,7 +13,8 @@ A multi-company inventory, orders and sales web app, live at https://stockroomin
   - the sign-in gate, company picker, account/team sheet and backup import
 
   `STOCKROOM.brand()` and `STOCKROOM.logo()` give the current company's name and logo.
-- Look: near-black with one lime accent (`--accent`, for the main action and the selected tab), Geist for text and Michroma (`--fn`, wide racing-style lettering) for big figures, after the Stream2Scale site in `mentorship/`. Danger stays `--bad`; invoices, PDFs, the TV and the support bar keep their own colours.
+- Look: near-black with one lime accent (`--accent`, for the main action and the selected tab), Geist for text and Russo One slanted (`--fn`, motorsport-style lettering) for big figures, after the Stream2Scale site in `mentorship/`. Danger stays `--bad`; invoices, PDFs, the TV and the support bar keep their own colours.
+- Home's **Full width** button (`setHomeWide`, desktop only, kept in `localStorage` `stockroom_home_wide`) hides the right column and shrinks the sidebar to icons (`body.homewide`).
 - `config.js`: Supabase URL and anon key (public by design).
 - `icons/` and `manifest.webmanifest`: the app icon (`icons/icon.svg` is the source; the PNGs are rendered from it) and home-screen settings.
 - `supabase/migrations/`: the schema. All app data lives in `docs(company_id, coll, id, data jsonb)`.

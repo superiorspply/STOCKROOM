@@ -20,12 +20,12 @@
 <script src="js/backend.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Michroma&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Russo+One&family=IBM+Plex+Mono:wght@500;600&display=swap">
 <style>
 :root{
   --fb:'Geist','Helvetica Neue',system-ui,-apple-system,sans-serif; --fh:'Geist','Helvetica Neue',system-ui,-apple-system,sans-serif;
-  /* Big figures: Michroma, wide and squared like racing-car lettering. */
-  --fn:'Michroma','Eurostile','Helvetica Neue',sans-serif;
+  /* Big figures: Russo One, slanted, like motorsport lettering (italic is synthesised). */
+  --fn:'Russo One','Helvetica Neue',sans-serif;
   color-scheme:dark;
   --bg:#08090a; --surface:#0e1011; --surface2:#15181b; --field:#0b0d0e; --ink:#f3f2ee; --muted:#9c9b96; --line:rgba(243,242,238,.1); --line2:rgba(243,242,238,.2);
   --accent:#c9f27a; --accent-hi:#d8f79a; --accent-text:#c9f27a; --accent-ink:#0a0b08; --accent-soft:rgba(201,242,122,.12);
@@ -117,7 +117,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 12px}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px;min-width:0;container-type:inline-size}
 /* A number never breaks across lines: it shrinks to fit its tile (--len is its length in characters). */
-.stat b{display:block;font-family:var(--fn);font-size:min(var(--fs,24px),calc(100cqi / (var(--len,6) * .82)));font-weight:400;line-height:1.2.05;letter-spacing:-.01em;white-space:nowrap}
+.stat b{display:block;font-family:var(--fn);font-style:italic;font-size:min(var(--fs,26px),calc(100cqi / (var(--len,6) * .7)));font-weight:400;line-height:1.2.05;letter-spacing:-.01em;white-space:nowrap}
 .stat span{font-size:12px;color:var(--muted)}
 .chips{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
@@ -131,7 +131,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .thumb{width:70px;height:70px;flex:none;border-radius:14px;overflow:hidden;background:var(--surface2);border:1px solid var(--line);padding:0;cursor:pointer}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .qtile{width:58px;flex:none;border-radius:14px;padding:8px 4px;text-align:center;background:var(--ok-bg);color:var(--ok);border:1px solid var(--line)}
-.qtile b{display:block;font-family:var(--fn);font-size:21px;line-height:1.2;font-weight:400}
+.qtile b{display:block;font-family:var(--fn);font-style:italic;font-size:23px;line-height:1.2;font-weight:400}
 .qtile span{font-size:11px;font-weight:500}
 .s-q .qtile{background:var(--q-bg);color:var(--q)}
 .s-out .qtile{background:var(--out-bg);color:var(--out)}
@@ -201,7 +201,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .sbadge.large{background:var(--accent);color:var(--accent-ink)}
 .bprev{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
 .bcell{background:var(--surface2);border-radius:14px;padding:10px;text-align:center}
-.bcell b{display:block;font-family:var(--fn);font-weight:400;font-size:21px;line-height:1.1}
+.bcell b{display:block;font-family:var(--fn);font-style:italic;font-weight:400;font-size:23px;line-height:1.1}
 .bcell span{font-size:12px;color:var(--muted)}
 .sizes3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
 .sz{background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:7px 9px;min-width:0}
@@ -244,6 +244,17 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
   .homegrid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:0 24px;align-items:start}
   .hcol{display:flex;flex-direction:column;min-width:0}
   .hbig{font-size:46px}
+  /* Full-width Home: the right column is hidden and the sidebar shrinks to icons (homeWide). */
+  body.homewide{padding-left:76px}
+  body.homewide .tabs{width:76px;padding:22px 10px}
+  body.homewide .tabs button{justify-content:center;padding:12px 0;font-size:0;gap:0}
+  body.homewide .tabs button svg{width:24px;height:24px}
+  body.homewide .tabs .tl-long,body.homewide .tabs .tl-short{display:none}
+  body.homewide .sidebrand{padding:2px 0 22px;justify-content:center}
+  body.homewide .sidebrand>div{display:none}
+  body.homewide .homegrid{grid-template-columns:minmax(0,1fr)}
+  body.homewide .homegrid>.hcol+.hcol{display:none}
+  body.homewide main{max-width:none}
   .host-reports{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;align-items:start}
   .host-reports>.chips,.host-reports>.sum,.host-reports>.empty,.host-reports>.wide{grid-column:1/-1}
   .host-reports .sum{max-width:none}
@@ -255,6 +266,9 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
   .hcol{display:contents}
 }
 .tabs button[hidden]{display:none}.tabs .tl-long{display:none}
+.widebtn{margin-left:auto;display:none;align-items:center;gap:6px;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:500;cursor:pointer}
+.widebtn:hover{color:var(--ink);border-color:var(--line2)}.widebtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (min-width:1000px){.widebtn{display:inline-flex}}
 @media (min-width:1000px){.tabs .tl-long{display:inline}.tabs .tl-short{display:none}}
 @media (max-width:420px){.tabs{gap:1px;padding:5px 4px}.tabs button{font-size:10px;letter-spacing:-.2px}}
 .szchip.tp{background:var(--accent-soft);border-color:rgba(201,242,122,.35);color:var(--accent-text)}
@@ -265,7 +279,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .goalbar{position:relative;height:16px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);margin:8px 0 4px}
 .goalbar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--accent);min-width:4px}
 .goalbar b{position:absolute;top:-5px;bottom:-5px;width:2px;margin-left:-1px;background:var(--ink);border-radius:2px}
-.goalbig{margin:8px 0 0}.goalbig b{font-family:var(--fn);font-weight:400;font-size:24px;letter-spacing:-.02em}.goalbig span{color:var(--muted);font-size:14px}
+.goalbig{margin:8px 0 0}.goalbig b{font-family:var(--fn);font-style:italic;font-weight:400;font-size:26px;letter-spacing:-.02em}.goalbig span{color:var(--muted);font-size:14px}
 .accline{font-size:16px;color:var(--ok)}.accline.bad{color:var(--bad)}.accbad{color:var(--bad)}.accnote{margin:0 0 8px;padding-left:20px;line-height:1.5}.accnote li{margin:3px 0}
 .goalpace{margin:8px 0 10px;font-weight:600;color:var(--ok)}.goalpace.bad{color:var(--bad)}.goalstats{margin:6px 0 10px}.goalstats .stat b{--fs:18px}
 .goalchart svg{width:100%;height:auto;display:block}.ttlinkcard{cursor:pointer}.ttlinkcard:hover{border-color:var(--accent)}
@@ -290,7 +304,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .askcard .chips{flex-wrap:wrap;overflow:visible}.askcard .chip{white-space:normal;text-align:left}
 @media (max-width:520px){.status span{display:none}.status{padding:6px 9px}.top .linkbtn{padding:5px 11px}}
 .clockwrap{padding-bottom:8px}
-.ckbig{font-family:var(--fn);font-size:44px;font-weight:400;text-align:center;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.ckbig{font-family:var(--fn);font-style:italic;font-size:48px;font-weight:400;text-align:center;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .ckgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .cktile{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;min-height:84px;padding:14px;border-radius:18px;border:1px solid var(--line);background:var(--surface2);color:var(--ink);cursor:pointer}
 .cktile.in{border-color:var(--ok);background:rgba(61,220,151,.1)}
@@ -320,7 +334,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .szq.on input{border-color:var(--accent);background:var(--accent-soft)}
 .szline{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}.szchip{font-size:12px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:2px 8px;white-space:nowrap}
 .hero{background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:16px 14px 14px;margin-bottom:12px}
-.hhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hbig{font-family:var(--fn);font-size:clamp(26px,7.4vw,38px);font-weight:400;letter-spacing:-.01em;line-height:1}
+.hhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hbig{font-family:var(--fn);font-style:italic;font-size:clamp(28px,8vw,40px);font-weight:400;letter-spacing:-.01em;line-height:1}
 .hsub{color:var(--muted);font-size:13px;margin:2px 0 6px}.delta{font-size:12.5px;font-weight:700;border-radius:999px;padding:3px 10px}.delta[hidden]{display:none}.delta.up{background:var(--ok-bg);color:var(--ok)}.delta.down{background:#3a1216;color:var(--bad)}
 .chart svg{width:100%;height:auto;display:block;touch-action:pan-y;-webkit-user-select:none;user-select:none}
 .hchips{margin:8px 0 0}
@@ -352,7 +366,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .ih1{display:block;font-size:12px;opacity:.88}
 .ih2{display:block;font-family:var(--fh);font-weight:600;font-size:25px;line-height:1.1;margin:2px 0}
 .ihs{display:inline-block;font-size:12px;font-weight:600;background:rgba(0,0,0,.35);border-radius:999px;padding:2px 11px;margin-bottom:6px}
-.ihb{display:block;font-family:var(--fn);font-size:23px;font-weight:400;letter-spacing:-.01em}
+.ihb{display:block;font-family:var(--fn);font-style:italic;font-size:25px;font-weight:400;letter-spacing:-.01em}
 .invrow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;background:none;border:0;border-top:1px solid var(--line);padding:11px 0;font-size:14px;cursor:pointer;text-align:left}
 .invrow span:first-child{flex:1}
 .toolrow{display:flex;flex-wrap:wrap;gap:8px;margin:-4px 0 12px}
@@ -693,7 +707,8 @@ const state = {
   items:[], customers:[], sales:[], invoices:[], business:'',
   loaded:{items:false,customers:false,sales:false,invoices:false},
   tab:'home', hperiod:'30', hrange:{key:'custom'}, hmetric:'revenue', q:'', cq:'', filter:'all', openCustomer:null, ctype:'all', csort:'name', cbracket:'all', oq:'', ofilter:'all', isAdmin:true, deadDays:60, stype:'all', ssize:'all', plQty:true, hideCost:(()=>{ try { return localStorage.getItem('ss_hidecost')==='1'; } catch(e){ return false; } })(), askTurns:[], sample:null, stockx:null, rrange:{key:'30'}, rview:'sales', ttview:'overview', srange:{key:'30'}, sview:'orders', sq:'', slimit:0, cat:'all', settings:{medium:500,large:2500}, settingsSaved:false, orderQty:{medium:1000,large:5000},
-  db:null, dl:null, assets:null, status:'connecting', canWrite:true
+  db:null, dl:null, assets:null, status:'connecting', canWrite:true,
+  homeWide:(()=>{ try { return localStorage.getItem('stockroom_home_wide')==='1'; } catch(e){ return false; } })()
 };
 let host = null; // list host for current tab
 
@@ -3338,10 +3353,17 @@ function attRow(label, value, sub, onclick, warn){
   return h('button',{class:'att',type:'button',onclick}, h('span',{class:'attl'}, h('b',{}, label), sub ? h('small',{}, sub) : null), h('span',{class:'attv'+(warn?' warn':'')}, value), h('span',{class:'attc','aria-hidden':'true'},'›'));
 }
 function isDesk(){ return window.innerWidth>=1000; }
+// Full-width Home (desktop): remembered in this browser.
+function setHomeWide(on){
+  state.homeWide = on;
+  try { localStorage.setItem('stockroom_home_wide', on ? '1' : ''); } catch(e){}
+  renderList();
+}
+function svgIcon(d){ const NS = 'http://www.w3.org/2000/svg', v = document.createElementNS(NS,'svg'); v.setAttribute('viewBox','0 0 24 24'); v.setAttribute('aria-hidden','true'); const pa = document.createElementNS(NS,'path'); pa.setAttribute('d', d); v.append(pa); return v; }
 function homeChartW(){
   const iw = window.innerWidth;
-  const w = isDesk() ? (Math.min(iw-240, 1500)-64-24)*(1.7/2.7)-30 : Math.min(iw,720)-32-30;
-  return Math.max(290, Math.min(1000, Math.round(w)));
+  const w = !isDesk() ? Math.min(iw,720)-32-30 : state.homeWide ? iw-76-64-30 : (Math.min(iw-240, 1500)-64-24)*(1.7/2.7)-30;
+  return Math.max(290, Math.min(state.homeWide ? 2400 : 1000, Math.round(w)));
 }
 function renderHome(){
   if (state.status==='offline' && !state.loaded.sales){ host.append(h('p',{class:'empty'},'The dashboard cannot load because storage is not available in this view.')); return; }
@@ -3374,10 +3396,11 @@ function renderHome(){
     if (i===null){ big.textContent = metricFmt(m,total); sub.textContent = mLabel+' · '+periodName; setDelta(); return; }
     const p = ser.pts[i]; big.textContent = metricFmt(m,p.v);
     sub.textContent = ser.step==='hour' ? hrLabel(p.t)+' – '+hrLabel(p.t+HOUR) : ser.step===1 ? longDate(new Date(p.t).toISOString()) : 'Week of '+fmtDate(p.t); delta.hidden = true;
-  }, CW, CW>=560 ? 280 : 176, ser.step==='hour');
+  }, CW, CW>=560 ? (state.homeWide && isDesk() ? 340 : 280) : 176, ser.step==='hour');
   sec(L,1);
   put.append(h('div',{class:'hero'},
-    h('div',{class:'hhead'}, big, delta), sub, chart,
+    h('div',{class:'hhead'}, big, delta, h('button',{class:'widebtn',type:'button','aria-pressed':String(!!state.homeWide),title:state.homeWide?'Show the side panel again':'Hide the side panel and widen the chart',onclick:()=>setHomeWide(!state.homeWide)},
+      svgIcon(state.homeWide ? 'M9 4H4v5M15 20h5v-5M4 4l6 6M20 20l-6-6' : 'M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6'), state.homeWide ? 'Exit full width' : 'Full width')), sub, chart,
     h('div',{class:'chips hchips'}, HPERIODS.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.hperiod===k),onclick:()=>{ state.hperiod = k; renderList(); }}, l)),
       // Any dates: the same calendar as Reports and Sales.
       h('button',{class:'chip',type:'button','aria-pressed':String(state.hperiod==='custom'),onclick:()=>openRangePicker(state.hrange, ()=>{ state.hperiod = 'custom'; renderList(); })}, state.hperiod==='custom' ? rangeLabel(state.hrange)+' ✎' : 'Pick dates…')),
@@ -5500,6 +5523,7 @@ function openSaleCost(s){
 function renderList(){
   if (!host) return;
   host.replaceChildren(); host.className = 'host-'+state.tab;
+  document.body.classList.toggle('homewide', state.tab==='home' && !!state.homeWide);
   if (state.tab==='inventory'){ renderInventory(); syncCartButtons(); }
   else if (state.tab==='customers') renderCustomers();
   else if (state.tab==='home') renderHome();

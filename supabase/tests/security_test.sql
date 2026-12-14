@@ -630,6 +630,39 @@ select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
 select t.fails($$select public.next_invoice_no((select v::uuid from ids where k='A'))$$, 'invoice no: another company cannot get one');
 select t.fails($$select public.stock_take((select v::uuid from ids where k='A'), '[{"id":"st1","qty":1}]')$$, 'stock: another company cannot change stock');
 select t.fails($$select * from public.invoice_counters$$, 'invoice no: the counters cannot be read');
+
+-- StockX connection.
+reset role;
+insert into public.stockx_links(company_id, client_id, client_secret, api_key, refresh_token)
+  select v::uuid, 'CID', 'SECRET-CLIENT', 'SECRET-KEY', 'SECRET-REFRESH' from ids where k = 'A'
+  on conflict (company_id) do update set client_id = excluded.client_id, client_secret = excluded.client_secret, api_key = excluded.api_key, refresh_token = excluded.refresh_token;
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok((select has_keys and has_api_key and connected from public.stockx_status((select v::uuid from ids where k='A'))), 'stockx: owner sees that StockX is set up and connected');
+select t.fails($$select * from public.stockx_links$$, 'stockx: keys and tokens cannot be read, even by the owner');
+select t.fails($$select * from public.stockx_states$$, 'stockx: connection states cannot be read');
+select t.fails($$update public.stockx_links set api_key = 'x'$$, 'stockx: keys cannot be written from the app');
+create temp table sxs(st text); grant all on sxs to authenticated;
+insert into sxs select public.stockx_begin((select v::uuid from ids where k='A'));
+select t.ok((select st like 'sx%' and length(st) > 20 from sxs), 'stockx: connecting gives a one-time state');
+select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
+select t.fails($$select public.stockx_take_state((select st from sxs))$$, 'stockx: someone else cannot use that state');
+select t.ok((select connected from public.stockx_status((select v::uuid from ids where k='A'))), 'stockx: admins can see the connection');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok(public.stockx_take_state((select st from sxs)) = (select v::uuid from ids where k='A'), 'stockx: the person who started can finish connecting');
+select t.fails($$select public.stockx_take_state((select st from sxs))$$, 'stockx: a state works only once');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.fails($$select * from public.stockx_status((select v::uuid from ids where k='A'))$$, 'stockx: staff cannot see the connection');
+select t.fails($$select public.stockx_begin((select v::uuid from ids where k='A'))$$, 'stockx: staff cannot connect');
+select t.as_user('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com');
+select t.fails($$select public.stockx_require_admin((select v::uuid from ids where k='A'))$$, 'stockx: viewers cannot use StockX');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select * from public.stockx_status((select v::uuid from ids where k='A'))$$, 'stockx: another company cannot see the connection');
+select t.fails($$select public.stockx_disconnect((select v::uuid from ids where k='A'))$$, 'stockx: another company cannot disconnect');
+select t.ok((select not has_keys and not connected from public.stockx_status((select v::uuid from ids where k='B'))), 'stockx: B is not set up');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select public.stockx_disconnect((select v::uuid from ids where k='A'));
+select t.ok((select has_keys and not connected from public.stockx_status((select v::uuid from ids where k='A'))), 'stockx: disconnecting forgets the tokens and keeps the keys');
 reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

@@ -202,6 +202,17 @@ The LIVE tab plays its own sound, so the dashboard stays silent apart from the o
 
 Until then, the TV shows the error TikTok gives, and everything else still works.
 
+## StockX prices
+
+The shoe box scan can show StockX's lowest ask and highest bid for a style code and size.
+
+### Setting up StockX (once)
+
+1. **Run the database update.** In the Supabase **SQL Editor**, run [`supabase/migrations/20261217000000_stockx_connect.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261217000000_stockx_connect.sql).
+2. **Deploy the function.** In Supabase, go to **Edge Functions → Deploy a new function → Via Editor**, name it exactly `stockx`, replace the sample code with everything in [`supabase/functions/stockx/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/stockx/index.ts), and click **Deploy**. Then open the function's **Details** and turn **Verify JWT** off. It needs no secrets.
+3. **Set the Callback URL at StockX.** On developer.stockx.com → **Applications**, edit your app and set its Callback URL to exactly `https://stockroominc.com/`.
+4. **Connect.** In Stockroom, go to **Export → StockX settings**. Paste the **Client ID**, **Client Secret** and **API Key** from the StockX Keys page, click **Save keys**, then **Connect StockX** and sign in to StockX. Stockroom keeps the sign-in fresh after that.
+
 ## Applications and the mentorship website
 
 The mentorship website (the `mentorship/` folder) sends each application into Stockroom. They show up under **Reports → Applications**, which only owners and admins can see. You can mark each one New, Contacted, Call booked, Enrolled or Not a fit, keep notes, and email them straight from it. The website itself can only send an application: it can never read one.

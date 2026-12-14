@@ -15,6 +15,14 @@ const LS_TIKTOK = 'stockroom_tiktok';
   try { sessionStorage.setItem(LS_TIKTOK, JSON.stringify({code, state:st})); } catch(e){}
   history.replaceState(null, '', location.origin + location.pathname + location.hash);
 })();
+// StockX sends people back the same way with ?code=…&state=sx… (stockx.pending()).
+const LS_STOCKX = 'stockroom_stockx';
+(function(){
+  const q = new URLSearchParams(location.search), st = q.get('state') || '', code = q.get('code');
+  if (!code || !st.startsWith('sx')) return;
+  try { sessionStorage.setItem(LS_STOCKX, JSON.stringify({code, state:st})); } catch(e){}
+  history.replaceState(null, '', location.origin + location.pathname + location.hash);
+})();
 
 const ROLES = {
   owner:  {label:'Owner',  note:'Everything, including the team and company settings.'},
@@ -380,6 +388,38 @@ const runtime = {
     };
   },
   // Stockroom Operator: one Claude turn per call. The app runs the tools itself (see openOperator in index.html).
+  stockx(){
+    // StockX is called by the stockx edge function, which holds the keys and keeps the sign-in fresh.
+    const back = () => location.origin + location.pathname;
+    const call = async body => {
+      const {data, error} = await sb.functions.invoke('stockx', {body:Object.assign({company_id:S.company.id}, body)});
+      if (error){
+        let j = {};
+        try { j = await error.context.json(); } catch(e){}
+        const err = new Error(j.error || (/Failed to send|fetch/i.test(error.message) ? 'StockX is not set up yet, or you are offline.' : error.message));
+        err.code = j.code || ''; throw err;
+      }
+      return data;
+    };
+    return {
+      async status(){
+        const {data, error} = await sb.rpc('stockx_status', {cid:S.company.id});
+        if (error) throw new Error(/function|schema cache/i.test(error.message) ? 'StockX needs a database update. Run the latest StockX migration in Supabase.' : error.message);
+        const r = data && data[0] || {};
+        return {hasKeys:!!r.has_keys, hasApiKey:!!r.has_api_key, connected:!!r.connected, connectedAt:r.connected_at || null};
+      },
+      // Blank fields keep what was saved before.
+      saveKeys: k => call({action:'save_keys', client_id:k.clientId || '', client_secret:k.clientSecret || '', api_key:k.apiKey || ''}),
+      // Sends the browser to StockX to sign in and approve.
+      async connect(){ const {url} = await call({action:'start', redirect_uri:back()}); location.assign(url); },
+      // StockX's code from the redirect, if this visit came back from StockX (used once).
+      pending(){ try { const v = JSON.parse(sessionStorage.getItem(LS_STOCKX) || 'null'); sessionStorage.removeItem(LS_STOCKX); return v; } catch(e){ return null; } },
+      finish: p => call({action:'finish', code:p.code, state:p.state, redirect_uri:back()}),
+      // A read-only StockX catalog call, e.g. '/v2/catalog/search?query=…'; returns StockX's JSON (null when not found).
+      async get(path){ const r = await call({action:'get', path}); return r.data; },
+      disconnect: () => call({action:'disconnect'})
+    };
+  },
   operator(){
     return {
       async status(){

@@ -757,7 +757,7 @@ function subscribe(){
   if (state.isAdmin) state.db.collection('bills').onSnapshot(snap=>{ state.bills = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderBillsIfOpen(); }, ()=>{ state.bills = []; });
   if (state.isAdmin) state.db.collection('vendors').onSnapshot(snap=>{ state.vendors = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.vendors = []; });
   if (state.isAdmin) state.db.collection('purchases').onSnapshot(snap=>{ state.purchases = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.purchases = []; });
-  if (state.isAdmin) state.db.doc('settings/stockx').onSnapshot(d=>{ state.stockx = d.exists ? (d.data()||{}) : null; }, ()=>{});
+  if (state.isAdmin) refreshStockx();
   state.db.collection('employees').onSnapshot(snap=>{ state.employees = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.employees = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{ state.loaded.employees = true; });
   state.db.collection('shifts').onSnapshot(snap=>{ state.shifts = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.shifts = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{});
   if (state.isAdmin) state.db.collection('livelog').onSnapshot(snap=>{
@@ -3676,14 +3676,16 @@ function openStatement(c){
 /* ---------- StockX + shoe box scan ---------- */
 const styleNorm = v => String(v||'').toUpperCase().replace(/\s+/g,'').trim();
 function stockxErr(code, extra){ const e = new Error(extra||code); e.code = code; return e; }
+// What StockX has set up for this company ({hasKeys, hasApiKey, connected}); owners and admins only.
+function refreshStockx(){
+  return window.claude.use('stockx').then(sx=>sx.status()).then(st=>{ state.stockx = st; return st; }).catch(()=>{ state.stockx = null; return null; });
+}
 async function stockxLookup(style, size){
-  const S = state.stockx || {}; if (!S.token) throw stockxErr('no_token');
-  const hd = {'Authorization':'Bearer '+S.token, 'Accept':'application/json'}; if (S.apiKey) hd['x-api-key'] = S.apiKey;
+  if (!(state.stockx && state.stockx.connected)) throw stockxErr('no_token');
+  const sx = await window.claude.use('stockx');
   const get = async path => {
-    let r; try { r = await fetch('https://api.stockx.com'+path, {headers:hd}); } catch(e){ throw stockxErr('blocked'); }
-    if (r.status===401 || r.status===403) throw stockxErr('auth');
-    if (!r.ok) throw stockxErr('http', 'StockX answered '+r.status);
-    return r.json();
+    try { return (await sx.get(path)) || {}; }
+    catch(e){ throw stockxErr(e.code==='not_connected' ? 'no_token' : e.code==='auth' ? 'auth' : 'http', e.message); }
   };
   const s = await get('/v2/catalog/search?query='+encodeURIComponent(style)+'&pageNumber=1&pageSize=5');
   const prods = s.products || s.data || []; const p = prods.find(x=>styleNorm(x.styleId)===styleNorm(style)) || prods[0];
@@ -3704,28 +3706,63 @@ async function fetchShoePhoto(url){
 }
 function stockxMsg(e){
   const c = e && e.code;
-  return c==='no_token' ? 'Add your StockX token first (StockX settings).'
-    : c==='blocked' ? 'Your browser blocked the connection to StockX. This is common for web pages. Use the link to check the price on StockX.'
-    : c==='auth' ? 'StockX did not accept the token. It may have expired. Update it in StockX settings.'
+  return c==='no_token' ? 'Connect StockX first (StockX settings).'
+    : c==='auth' ? ((e && e.message) || 'StockX did not accept the request.')+' Check StockX settings.'
+    : c==='http' && e && e.message && e.message!=='http' ? e.message
     : c==='nomatch' ? 'StockX found no shoe with that style code.'
     : c==='nosize' ? 'Found the shoe, but not that size.'
     : 'Could not reach StockX right now.';
 }
 function openStockxSettings(back){
-  const S = state.stockx || {};
-  const key = h('input',{type:'password',value:S.apiKey||'',placeholder:'API key (x-api-key), if StockX gave you one',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
-  const tok = h('input',{type:'password',value:S.token||'',placeholder:'Access token',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
-  const btn = h('button',{class:'btn primary',type:'button'},'Save');
-  btn.addEventListener('click', async ()=>{
-    const v = {apiKey:key.value.trim(), token:tok.value.trim()};
-    const ok = await write(()=>state.db.doc('settings/stockx').set(Object.assign({updatedAt:nowIso()}, v)));
-    if (ok){ state.stockx = v; toast('StockX saved'); if (back) back(); else closeSheet(); }
+  const done = ()=>{ if (back) back(); else closeSheet(); };
+  const inp = ph => h('input',{type:'password',value:'',placeholder:ph,autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
+  const cid = inp('Client ID'), sec = inp('Client Secret'), key = inp('API Key');
+  const msg = h('p',{class:'hint',style:'margin:8px 0 0'});
+  const stat = h('div',{class:'paybox',style:'margin:0 0 12px'},'Checking…');
+  const save = h('button',{class:'btn',type:'button'},'Save keys');
+  const go = h('button',{class:'btn primary',type:'button'},'Connect StockX');
+  const off = h('button',{class:'linkbtn',type:'button',hidden:true},'Disconnect');
+  const cb = location.origin + location.pathname;
+  const show = st=>{
+    st = st || {};
+    stat.replaceChildren(
+      h('div',{style:'font-weight:600'}, st.connected ? 'StockX is connected' : st.hasKeys ? 'Keys saved. Next: Connect StockX' : 'Not set up yet'),
+      h('div',{class:'hint',style:'margin-top:4px'},
+        'Client ID & Secret: '+(st.hasKeys ? 'saved' : 'missing')+' · API key: '+(st.hasApiKey ? 'saved' : 'missing')+
+        (st.connected && st.connectedAt ? ' · connected '+new Date(st.connectedAt).toLocaleDateString() : '')));
+    go.disabled = !st.hasKeys; go.textContent = st.connected ? 'Connect again' : 'Connect StockX';
+    off.hidden = !st.connected;
+    for (const [el, has] of [[cid, st.hasKeys], [sec, st.hasKeys], [key, st.hasApiKey]]) el.placeholder = (el===key ? 'API Key' : el===cid ? 'Client ID' : 'Client Secret') + (has ? ' (saved; leave blank to keep)' : '');
+  };
+  refreshStockx().then(show);
+  save.addEventListener('click', async ()=>{
+    if (!cid.value.trim() && !sec.value.trim() && !key.value.trim()){ msg.textContent = 'Paste at least one key first.'; return; }
+    save.disabled = true; msg.textContent = 'Saving…';
+    try {
+      const sx = await window.claude.use('stockx');
+      await sx.saveKeys({clientId:cid.value.trim(), clientSecret:sec.value.trim(), apiKey:key.value.trim()});
+      cid.value = sec.value = key.value = ''; msg.textContent = 'Saved.'; toast('StockX keys saved');
+      show(await refreshStockx());
+    } catch(e){ msg.textContent = e.message; }
+    save.disabled = false;
+  });
+  go.addEventListener('click', async ()=>{
+    go.disabled = true; msg.textContent = 'Opening StockX…';
+    try { await (await window.claude.use('stockx')).connect(); } catch(e){ msg.textContent = e.message; go.disabled = false; }
+  });
+  off.addEventListener('click', async ()=>{
+    off.disabled = true;
+    try { await (await window.claude.use('stockx')).disconnect(); toast('StockX disconnected'); show(await refreshStockx()); } catch(e){ msg.textContent = e.message; }
+    off.disabled = false;
   });
   openSheet('StockX settings', h('div',{},
-    h('p',{class:'hint',style:'margin:0 0 10px'},'Used to look up the lowest ask and highest bid for a shoe by its style code. Tokens from StockX expire, so you may need to paste a fresh one now and then.'),
-    field('Access token', tok), field('API key (optional)', key),
-    h('p',{class:'hint'},'Heads up: this is saved with your app data, so anyone with access to the app data could read it. Only share the app with people you trust.'),
-    h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>{ if (back) back(); else closeSheet(); }},'Cancel'), btn)));
+    h('p',{class:'hint',style:'margin:0 0 10px'},'Used to look up the lowest ask and highest bid for a shoe by its style code. Copy the three values from the Keys page on developer.stockx.com, save them, then click Connect StockX and sign in. Stockroom keeps the sign-in fresh after that.'),
+    stat,
+    field('Client ID', cid), field('Client Secret', sec), field('API key', key),
+    h('p',{class:'hint'},'Your StockX app\'s Callback URL (developer.stockx.com → Applications) must be exactly: ', h('b',{},cb)),
+    h('p',{class:'hint'},'Keys are kept on the server and can\'t be read back, even by you.'),
+    msg,
+    h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:done},'Close'), off, save, go)));
 }
 function findStyleMatch(style){
   const s = styleNorm(style); if (!s) return null;
@@ -3755,9 +3792,9 @@ async function openShoeScan(){
       h('button',{class:'btn primary',type:'button',style:'margin-top:10px',disabled:!chosenSize(),onclick:()=>addPair(m)}, chosenSize() ? 'Add 1 pair, size '+chosenSize()+', to '+m.sku : 'Choose a size to add a pair'))] : []));
     const lbl = h('button',{class:'btn',type:'button',onclick:checkStockx},'Check StockX price');
     sxBox.replaceChildren(h('div',{class:'hh'},'StockX'),
-      state.isAdmin ? (state.stockx && state.stockx.token ? lbl : h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openShoeScan())},'Add StockX token')) : h('p',{class:'hint'},'Only the owner can check StockX.'),
-      state.isAdmin && state.stockx && state.stockx.token ? h('button',{class:'linkbtn',type:'button',style:'margin-left:10px',onclick:()=>openStockxSettings(()=>openShoeScan())},'Settings') : null,
-      stockxHit ? stockxHit : null, photoNote ? h('p',{class:'hint',style:'margin:6px 0 0'}, photoNote) : null);
+      state.isAdmin ? (state.stockx && state.stockx.connected ? lbl : h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openShoeScan())},'Connect StockX')) : h('p',{class:'hint'},'Only the owner can check StockX.'),
+      state.isAdmin && state.stockx && state.stockx.connected ? h('button',{class:'linkbtn',type:'button',style:'margin-left:10px',onclick:()=>openStockxSettings(()=>openShoeScan())},'Settings') : '',
+      stockxHit ? stockxHit : '', photoNote ? h('p',{class:'hint',style:'margin:6px 0 0'}, photoNote) : '');
   }
   let askPrice = null;
   async function checkStockx(){
@@ -3812,7 +3849,7 @@ async function openShoeScan(){
         if (SIZE_SETS[typeSel.value].includes(sz)) sizeSel.value = sz;
         status.textContent = 'Check the details below, fix anything that looks off, then choose what to do.'; status.className = 'hint';
         stockxHit = null; askPrice = null; refresh();
-        if (state.isAdmin && state.stockx && state.stockx.token && styleIn.value) checkStockx();
+        if (state.isAdmin && state.stockx && state.stockx.connected && styleIn.value) checkStockx();
       }
     } catch(e){
       const c = e && e.code;
@@ -7413,6 +7450,12 @@ renderStatus(); renderTab();
     loadCart(); if (state.cart.lines.length || state.cart.cid) drawCart();
     // TikTok Shop shows in Reports only for companies support has switched it on for.
     if (state.isAdmin) window.claude.use('tiktok').then(tt=>tt.status()).then(st=>{ state.tiktokOn = st.enabled; const b = document.querySelector('.tabs [data-tab="accountant"]'); if (b) b.hidden = !st.enabled; if (state.tab==='reports' || state.tab==='accountant') renderTab(); }).catch(()=>{});
+    window.claude.use('stockx').then(async sx=>{
+      const p = sx.pending(); if (!p) return;
+      toast('Connecting StockX…');
+      try { await sx.finish(p); await refreshStockx(); toast('StockX connected'); openStockxSettings(); }
+      catch(e){ setBanner('StockX did not connect: '+e.message); }
+    }).catch(()=>{});
     window.claude.use('tiktok').then(async tt=>{
       const p = tt.pending(); if (!p) return;
       toast('Connecting TikTok Shop…');

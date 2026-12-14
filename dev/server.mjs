@@ -76,6 +76,42 @@ async function asUser(claims, fn){
   finally { c.release(); }
 }
 
+/* ---------- a stand-in StockX ---------- */
+// Sign-in sends the browser straight back with a code; tokens need the right client id/secret; the catalog has
+// one shoe (style DD1391-100) and checks the bearer token and x-api-key. POST /mock-stockx/expire makes the
+// access token stale so the function has to refresh it; GET /mock-stockx/calls lists what was asked.
+const SX = {client:'sx-client', secret:'sx-secret', key:'sx-api-key', access:'', refresh:'sx-refresh', calls:[]};
+async function mockStockX(req, res, url){
+  const p = url.pathname.replace('/mock-stockx', ''), q = Object.fromEntries(url.searchParams);
+  if (p === '/calls') return send(res, 200, SX.calls);
+  if (p === '/expire'){ SX.access = 'stale'; return send(res, 200, {ok:true}); }
+  if (p === '/auth/authorize'){
+    SX.calls.push({authorize:q});
+    const back = new URL(q.redirect_uri); back.searchParams.set('code', 'sx-good-code'); back.searchParams.set('state', q.state || '');
+    return send(res, 302, '', {location:back.toString()});
+  }
+  if (p === '/auth/oauth/token'){
+    const f = Object.fromEntries(new URLSearchParams((await readBody(req)).toString()));
+    SX.calls.push({token:f.grant_type});
+    if (f.client_id !== SX.client || f.client_secret !== SX.secret) return send(res, 401, {error:'access_denied', error_description:'Unauthorized'});
+    if (f.grant_type === 'authorization_code' && f.code !== 'sx-good-code') return send(res, 403, {error:'invalid_grant', error_description:'Invalid authorization code'});
+    if (f.grant_type === 'refresh_token' && f.refresh_token !== SX.refresh) return send(res, 403, {error:'invalid_grant', error_description:'Unknown refresh token'});
+    SX.access = 'sx-access-' + Date.now();
+    return send(res, 200, Object.assign({access_token:SX.access, expires_in:43200, token_type:'Bearer'}, f.grant_type === 'authorization_code' ? {refresh_token:SX.refresh} : {}));
+  }
+  if (p.startsWith('/api/')){
+    SX.calls.push({api:p.slice(4) + url.search});
+    if (req.headers.authorization !== 'Bearer ' + SX.access || SX.access === 'stale') return send(res, 401, {message:'Unauthorized'});
+    if (req.headers['x-api-key'] !== SX.key) return send(res, 403, {message:'Forbidden'});
+    const a = p.slice(4);
+    if (a === '/v2/catalog/search') return send(res, 200, {count:1, products:/DD1391/i.test(q.query || '') ? [{productId:'prod-1', urlKey:'nike-dunk-low-white-black', styleId:'DD1391-100', title:'Nike Dunk Low Retro White Black Panda'}] : []});
+    if (a === '/v2/catalog/products/prod-1/variants') return send(res, 200, [{variantId:'var-10', variantValue:'10'}, {variantId:'var-11', variantValue:'11'}]);
+    if (a === '/v2/catalog/products/prod-1/variants/var-10/market-data') return send(res, 200, {lowestAskAmount:'118', highestBidAmount:'101', currencyCode:'USD'});
+    return send(res, 404, {message:'Not found'});
+  }
+  return send(res, 404, {error:'not found'});
+}
+
 /* ---------- http helpers ---------- */
 const CORS = {'access-control-allow-origin':'*', 'access-control-allow-headers':'*', 'access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-expose-headers':'*'};
 function send(res, code, body, headers){
@@ -251,7 +287,8 @@ async function edgeFunction(name){
   Object.assign(process.env, {SUPABASE_URL:'http://localhost:' + API_PORT, SUPABASE_ANON_KEY:ANON_KEY,
     ANTHROPIC_API_KEY:'test-key', ANTHROPIC_BASE_URL:'http://localhost:' + API_PORT + '/mock-anthropic', SUPABASE_SERVICE_ROLE_KEY:SERVICE_KEY,
     TIKTOK_APP_KEY:TT.key, TIKTOK_APP_SECRET:TT.secret, TIKTOK_AUTH_URL:'http://localhost:' + API_PORT + '/mock-tiktok/authorize?service_id=42',
-    TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth'});
+    TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth',
+    STOCKX_API_BASE:'http://localhost:' + API_PORT + '/mock-stockx/api', STOCKX_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-stockx/auth'});
   let handler = null;
   globalThis.Deno = {serve: h => { handler = h; }, env: {get: k => process.env[k]}};
   await import(file + '?t=' + Date.now());
@@ -425,6 +462,7 @@ const api = http.createServer(async (req, res) => {
     if (url.pathname === '/mock-tiktok/add-order'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); if (b.reset){ TT.orders.splice(150); TT.orders.forEach(o => { o.status = 'AWAITING_SHIPMENT'; o.update_time = o.create_time; }); mockSeed(); return send(res, 200, {ok:true}); }
       if (b.ship || b.deliver){ const o = TT.orders.find(x => x.id === (b.ship || b.deliver)); if (o){ o.status = b.ship ? 'IN_TRANSIT' : 'DELIVERED'; o.update_time = Math.floor(Date.now() / 1000); } return send(res, 200, {ok:!!o}); } TT.orders.push(mockOrder(5000 + TT.orders.length, Math.floor(Date.now() / 1000), b.name || 'Squishy Butter', b.price || 12)); return send(res, 200, {ok:true}); }
     if (url.pathname.startsWith('/mock-tiktok')) return await mockTikTok(req, res, url);
+    if (url.pathname.startsWith('/mock-stockx')) return await mockStockX(req, res, url);
     send(res, 404, {message:'not found'});
   } catch(e){ console.error(e); send(res, 500, {message:String(e.message || e)}); }
 });

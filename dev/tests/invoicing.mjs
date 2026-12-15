@@ -93,6 +93,16 @@ try {
   const after = await P.locator('.sheet').textContent();
   check(!after.includes('Previous balance') && after.includes('$2,300.00'), 'once invoice 1 is paid, invoice 2 shows only its own balance');
 
+  // The Orders tab's order sheet shows them too.
+  await P.locator('.sheet').getByRole('button', {name:'Close'}).click();
+  await P.getByRole('tab', {name:'Orders'}).click();
+  await P.locator('.oline', {hasText:'INV-0002'}).click();
+  await P.getByRole('heading', {name:'Order INV-0002'}).waitFor({timeout:8000});
+  const orderSheet = await P.locator('.sheet').textContent();
+  check(orderSheet.includes('(908) 555-0199') && orderSheet.includes('9 Main St'), 'opening the order on the Orders tab shows the phone and address');
+  await P.locator('.sheet').getByRole('button', {name:'Close'}).click();
+  await P.getByRole('tab', {name:'Inventory'}).click();
+
   // Printed invoice shows the previous balance while there is one: a new invoice for Dom, default now on.
   await P.locator('.sheet').getByRole('button', {name:'Close'}).first().click().catch(() => {});
   await P.keyboard.press('Escape');

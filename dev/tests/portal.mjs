@@ -23,8 +23,7 @@ try {
     await db.doc('items/n1').set({sku:'SS-0003', name:'No Price', category:'Other products', qty:9, cost:2, price:0, tiers:[], createdAt:at});
   });
 
-  await P.getByRole('tab', {name:'Reports'}).click();
-  await P.getByRole('button', {name:'Order portal', exact:true}).click();
+  await P.getByRole('tab', {name:/^Order portal/}).click();
   await P.getByText('Set up your order page').waitFor({timeout:10000});
   await P.getByLabel('Link name').fill(key);
   await P.getByRole('button', {name:'Turn on the order portal'}).click();

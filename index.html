@@ -1518,14 +1518,7 @@ function openInvoice(key){
     if (ok){ state.payLinkDefault = l; toast(l ? 'Default payment link saved' : 'Default payment link removed'); upd(); }
   }},'Save default link');
   const billLines = [cust ? cust.name : (first.customerName||'Walk-in customer'), cust&&cust.handle].filter(Boolean);
-  // The customer's phone, email and address, with a way to add what is missing without leaving the invoice.
-  const tel = cust && cust.phone ? h('a',{href:'tel:'+cust.phone.replace(/[^\d+]/g,''),style:'color:inherit;font-weight:600'}, cust.phone) : null;
-  const mail = cust && cust.email ? h('a',{href:'mailto:'+cust.email,style:'color:inherit;overflow-wrap:anywhere'}, cust.email) : null;
-  const missing = cust ? [!cust.phone && 'phone', !addrs.length && 'address'].filter(Boolean) : [];
-  const contact = cust ? h('div',{class:'invcontact',style:'display:grid;gap:2px;margin:0 0 6px'},
-    tel ? h('div',{}, 'Phone: ', tel) : null, mail ? h('div',{}, 'Email: ', mail) : null,
-    missing.length ? h('div',{class:'hint',style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, 'No '+missing.join(' or ')+' saved for this customer.',
-      state.canWrite ? h('button',{class:'btn',type:'button',style:'padding:4px 10px;font-size:13px',onclick:()=>openCustomerForm(cust, ()=>openInvoice(key))}, 'Add '+missing.join(' & ')) : null) : null) : null;
+  const contact = custContact(cust, ()=>openInvoice(key));
   openSheet('Invoice '+invNumber(key), h('div',{},
     h('div',{class:'invhero'}, h('div',{}, h('span',{class:'ih1'},'Invoice'), h('b',{class:'ih2'}, invNumber(key)), h('span',{class:'ih1'}, longDate(first.at))), h('div',{style:'text-align:right'}, heroState, heroTotal)),
     h('div',{class:'det',style:'margin:0 0 4px'}, billLines.map((t,n)=>h('div',{style:n===0?'font-weight:600':''}, t))),
@@ -1929,10 +1922,27 @@ function orderLine(v){
     h('span',{class:'oship'}, h('span',{class:'badge '+(v.ship==='shipped'?'b-in':v.ship==='packed'?'b-q':'b-out')}, shipLabel(v.ship))),
     h('span',{class:'ototal'}, money(v.total)));
 }
+// The customer's phone and email (and, with showAddr, their address), with a button to add a missing phone or
+// address that comes back to reopen() once saved. Used on the order and invoice sheets.
+function custContact(cust, reopen, showAddr){
+  if (!cust) return null;
+  const addrs = addrList(cust);
+  const ai = showAddr ? addrs[Math.min(int(showAddr.addrIdx), addrs.length-1)] : null;
+  const tel = cust.phone ? h('a',{href:'tel:'+cust.phone.replace(/[^\d+]/g,''),style:'color:inherit;font-weight:600'}, cust.phone) : null;
+  const mail = cust.email ? h('a',{href:'mailto:'+cust.email,style:'color:inherit;overflow-wrap:anywhere'}, cust.email) : null;
+  const missing = [!cust.phone && 'phone', !addrs.length && 'address'].filter(Boolean);
+  return h('div',{class:'invcontact',style:'display:grid;gap:2px;margin:0 0 6px'},
+    tel ? h('div',{}, 'Phone: ', tel) : null, mail ? h('div',{}, 'Email: ', mail) : null,
+    ai ? h('div',{style:'white-space:pre-line'}, (ai.label ? ai.label : 'Address')+': '+ai.text) : null,
+    missing.length ? h('div',{class:'hint',style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, 'No '+missing.join(' or ')+' saved for this customer.',
+      state.canWrite ? h('button',{class:'btn',type:'button',style:'padding:4px 10px;font-size:13px',onclick:()=>openCustomerForm(cust, reopen)}, 'Add '+missing.join(' & ')) : null) : null);
+}
 function openOrder(key){
   const v = allInvoices().find(x=>x.key===key); if (!v){ closeSheet(); return; }
   const sh = round2(num(invMeta(key).shipping));
+  const cust = v.customerId ? state.customers.find(c=>c.id===v.customerId) : null;
   openSheet('Order '+v.no, h('div',{}, orderRow(v),
+    cust ? h('div',{style:'margin:10px 0 0'}, custContact(cust, ()=>openOrder(key), invMeta(key))) : null,
     h('div',{class:'hh'},'Items'),
     invoiceSales(key).map(s=>h('div',{class:'hrow'}, h('div',{class:'hmain'}, fmtN(s.qty)+' × '+lineName(s)), h('b',{}, money(s.total)))),
     sh>0 ? h('div',{class:'hrow'}, h('div',{class:'hmain'},'Shipping'), h('b',{}, money(sh))) : null), {noFocus:true});

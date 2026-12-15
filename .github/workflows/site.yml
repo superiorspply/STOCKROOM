@@ -36,6 +36,7 @@ jobs:
       - name: JavaScript syntax
         run: |
           node --check js/backend.js
+          node --check js/prank.js
           node --check js/portal.js
           node --check js/sell.js
           node --check config.js
@@ -76,6 +77,7 @@ jobs:
           V="${GITHUB_SHA::8}"
           sed -i -e "s#src=\"config.js\"#src=\"config.js?v=$V\"#" \
                  -e "s#src=\"js/backend.js\"#src=\"js/backend.js?v=$V\"#" \
+                 -e "s#src=\"js/prank.js\"#src=\"js/prank.js?v=$V\"#" \
                  -e "s#href=\"icons/\([^\"]*\)\"#href=\"icons/\1?v=$V\"#g" \
                  -e "s#href=\"manifest.webmanifest\"#href=\"manifest.webmanifest?v=$V\"#" _site/index.html
           sed -i -e "s#src=\"config.js\"#src=\"config.js?v=$V\"#" -e "s#src=\"js/portal.js\"#src=\"js/portal.js?v=$V\"#" _site/order.html

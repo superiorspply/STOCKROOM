@@ -1,4 +1,4 @@
-// "Sell to us", the business side in Stockroom: the owner turns the sell page on under Buying → Sell to us, a seller
+// "Sell to us", the business side in Stockroom: the owner turns the sell page on under the Sell to us tab, a seller
 // sends an offer, the owner counters with their own price per line, the seller accepts, and Make purchase turns it
 // into a purchase at the agreed prices that marks the offer bought. Staff never see it.
 // Run against the local server (node dev/server.mjs): node dev/tests/sell-review.mjs [screenshot folder]
@@ -38,13 +38,13 @@ try {
   });
 
   // Turn the sell page on.
-  await P.getByRole('tab', {name:'Buying'}).click();
-  await P.getByRole('button', {name:'Sell to us'}).click();
+  check(await P.locator('.tabs [data-tab]').evaluateAll(bs => bs.slice(0, 3).map(b => b.dataset.tab).join()) === 'home,portal,sell', 'the sidebar has Order portal and then Sell to us right under Home');
+  await P.getByRole('tab', {name:/^Sell to us/}).click();
   await P.getByRole('button', {name:'Turn on the sell page'}).click();
   await P.getByText('Your sell page is on', {exact:true}).first().waitFor({timeout:10000});
   const url = await P.locator('.hint', {hasText:'sell.html?shop='}).first().textContent();
   const key = new URL(url).searchParams.get('shop');
-  check(/^kicks-buyer-[a-z0-9]+-buys$/.test(key), 'the owner turns the sell page on from Buying → Sell to us (' + key + ')');
+  check(/^kicks-buyer-[a-z0-9]+-buys$/.test(key), 'the owner turns the sell page on from the Sell to us tab (' + key + ')');
 
   // A seller sends an offer.
   await asSeller(P, async (sb, key) => {
@@ -55,8 +55,16 @@ try {
     if (r.error) throw r.error;
   }, key);
   await P.getByRole('button', {name:'Refresh'}).click();
-  await P.getByRole('button', {name:/Sell to us \(1\)/}).waitFor({timeout:10000});
-  check(true, 'a new offer shows its count on the Sell to us chip');
+  await P.locator('.tabs [data-tab="sell"] .tcount', {hasText:'1'}).waitFor({timeout:10000});
+  check(true, 'a new offer shows its count on the Sell to us tab');
+  if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'stockroom-sell-tab.png')});
+  await P.setViewportSize({width:390, height:844});
+  await P.getByRole('button', {name:/^Sell to us \(1\)/}).waitFor({timeout:10000});
+  check(await P.getByRole('tab', {name:'Buying'}).getAttribute('aria-selected') === 'true' && !(await P.getByRole('tab', {name:/^Sell to us/}).isVisible()),
+    'on a phone the Sell to us tab folds back into Buying, with its count on the chip');
+  if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'stockroom-sell-phone.png')});
+  await P.setViewportSize({width:1280, height:900});
+  await P.getByRole('tab', {name:/^Sell to us/}).waitFor({timeout:10000});
   const row = P.locator('.billrow', {hasText:'Riley Chen'}).first();
   check((await row.textContent()).includes('$375.00') && (await row.textContent()).includes('New'), 'the offer is listed as new with the asking total');
 

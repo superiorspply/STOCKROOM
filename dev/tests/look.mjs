@@ -41,7 +41,7 @@ for (const t of themes.length ? themes : ['']){
   await p.setViewportSize({width:1440, height:900});
   await p.locator('nav.tabs [data-tab=home]').click(); await p.waitForTimeout(700);
   await p.screenshot({path:`${out}/${name}-home.png`});
-  await p.locator('.widebtn').click(); await p.waitForTimeout(600); await p.screenshot({path:`${out}/${name}-home-wide.png`}); await p.locator('.widebtn').click(); await p.waitForTimeout(300);
+  await p.screenshot({path:`${out}/${name}-home-full.png`, fullPage:true});
   await p.locator('nav.tabs [data-tab=inventory]').click(); await p.waitForTimeout(700);
   await p.screenshot({path:`${out}/${name}-inventory.png`});
   for (const t of ['customers','sales','reports']){ await p.locator(`nav.tabs [data-tab=${t}]`).click(); await p.waitForTimeout(600); await p.screenshot({path:`${out}/${name}-${t}.png`}); }

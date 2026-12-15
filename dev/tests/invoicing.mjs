@@ -65,6 +65,18 @@ try {
   const at3 = await P.evaluate(async () => { const db = await window.claude.use('db'); const s = await db.collection('sales').get(); return s.docs.map(d => d.data()).filter(x => x.invoiceNo === 'INV-0002').map(x => x.at); });
   check(ymd(at3[0]) === ymd(daysAgo(3)), 'changing an invoice\'s date moves its sales to that day');
 
+  // The invoice shows the customer's phone and address, and offers to add them when missing.
+  check((await P.locator('.sheet').textContent()).includes('No phone or address saved'), 'the invoice says when the customer has no phone or address');
+  await P.locator('.sheet').getByRole('button', {name:'Add phone & address'}).click();
+  await P.getByRole('heading', {name:'Edit customer'}).waitFor({timeout:5000});
+  await P.locator('.sheet').getByLabel('Phone').fill('(908) 555-0199');
+  await P.locator('.sheet').getByPlaceholder('Street, city, state, ZIP').fill('9 Main St\nHackettstown, NJ 07840');
+  await P.locator('.sheet').getByRole('button', {name:'Save changes'}).click();
+  await P.getByRole('heading', {name:/^Invoice INV-0002/}).waitFor({timeout:8000});
+  await P.waitForTimeout(300);
+  const withContact = await P.locator('.sheet').textContent();
+  check(withContact.includes('(908) 555-0199') && withContact.includes('9 Main St') && !withContact.includes('saved for this customer'), 'after adding them, the invoice shows the phone and address');
+
   // A payment through invoice 2 pays the oldest balance first.
   await P.getByRole('heading', {name:/^Invoice INV-0002/}).waitFor({timeout:8000});
   await P.locator('.sheet').getByRole('button', {name:'Record payment'}).click();

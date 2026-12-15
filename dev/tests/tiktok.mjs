@@ -1,7 +1,7 @@
 // TikTok Shop finance: connect (through the stand-in TikTok), sync, and the fee breakdown in Reports.
 // Run against the local server (node dev/server.mjs): node dev/tests/tiktok.mjs
 import {execFileSync} from 'node:child_process';
-import {browser, context, page, SITE} from './helpers.mjs';
+import {browser, context, page, SITE, goTab} from './helpers.mjs';
 // Support switches TikTok Shop on for a company (done here straight in the database).
 const enableTikTok = email => execFileSync('su', ['postgres', '-c', `psql -q -d ${process.env.DEV_DB || 'stockroom_dev'} -c "insert into public.tiktok_settings(company_id, enabled) select m.company_id, true from public.members m join auth.users u on u.id = m.user_id where u.email = '${email}' on conflict (company_id) do update set enabled = true"`]);
 
@@ -19,13 +19,13 @@ try {
   await P.getByLabel('Company name').fill('TikTok Test Co'); await P.getByRole('button', {name:'Create company'}).click();
   await P.locator('#status.live').waitFor({timeout:10000});
 
-  await P.getByRole('tab', {name:'Reports'}).click();
+  await goTab(P, 'Reports');
   await P.getByRole('button', {name:'Shipping', exact:true}).waitFor();
   await P.waitForTimeout(500);
   check(await P.getByRole('button', {name:'TikTok Shop'}).count() === 0, 'TikTok Shop is hidden until support switches it on');
   enableTikTok(`tiktok-${run}@shop.test`);
   await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
-  await P.getByRole('tab', {name:'Reports'}).click();
+  await goTab(P, 'Reports');
   await P.getByRole('button', {name:'TikTok Shop'}).click();
   await P.getByRole('button', {name:'Connect TikTok Shop'}).click();
   // The stand-in TikTok sends the browser straight back to the site with ?code=…&state=…
@@ -113,7 +113,7 @@ try {
   psql("update public.tiktok_links set sync_started_at = now(), synced_at = now() - interval '2 hours'");
   await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
   P.on('request', countSync);
-  await P.getByRole('tab', {name:'Reports'}).click();
+  await goTab(P, 'Reports');
   await P.getByRole('button', {name:'TikTok Shop'}).click();
   await P.waitForTimeout(5000);
   P.off('request', countSync);
@@ -156,7 +156,7 @@ try {
   await P.locator('.tttabs').getByRole('tab', {name:'Overview', exact:true}).click();
   const accCard = await P.locator('.ttcard').filter({has:P.locator('.hh', {hasText:/^Accountant$/})}).first().textContent();
   check(accCard.includes('first morning report comes tomorrow'), 'the overview says when the first report comes (' + accCard + ')');
-  await P.locator('.tabs').getByRole('tab', {name:'Accountant'}).click();
+  await goTab(P, 'Accountant');
   await P.getByRole('button', {name:'Make today\'s report now'}).click();
   await P.getByText('Mock accountant: all payouts add up.').waitFor({timeout:15000});
   const rep = await P.locator('.ttgrid').first().textContent();
@@ -176,13 +176,13 @@ try {
   psql("delete from public.tiktok_accountant_reports");
   const cronRun2 = await (await acc({'x-cron-secret':cronSecret})).json();
   check(cronRun2.waiting || (cronRun2.reports || []).some(r => r.headline && !r.error), 'the morning job makes the report when there is none for today (' + JSON.stringify(cronRun2) + ')');
-  await P.locator('.tabs').getByRole('tab', {name:'Reports'}).click();
+  await goTab(P, 'Reports');
   await P.getByRole('button', {name:'TikTok Shop'}).click();
   const headCard = P.locator('.ttcard').filter({hasText:'Mock accountant'});
   check(await headCard.first().waitFor({timeout:10000}).then(() => true, () => false), 'the TikTok overview shows the latest report\'s headline (' + (await P.locator('.ttcard').allTextContents()).map(t => t.slice(0, 60)).join(' | ') + ')');
   await headCard.first().click();
-  check(await P.locator('.tabs [data-tab="accountant"][aria-selected="true"]').waitFor({timeout:5000}).then(() => true, () => false), 'the overview card opens the Accountant tab');
-  await P.locator('.tabs').getByRole('tab', {name:'Reports'}).click();
+  check(await P.locator('.tabs [data-tab="accountant"][aria-selected="true"]').waitFor({state:'attached', timeout:5000}).then(() => true, () => false), 'the overview card opens the Accountant tab');
+  await goTab(P, 'Reports');
 
   P.once('dialog', d => d.accept());
   await P.getByRole('button', {name:'Disconnect'}).click();

@@ -2,7 +2,7 @@
 // receive it into inventory (existing item, a shoe size, and a new item), and keep a purchase when bringing in
 // stock from a spreadsheet. Staff never see it. Run against the local server (node dev/server.mjs):
 // node dev/tests/purchasing.mjs
-import {browser, context, page, SITE} from './helpers.mjs';
+import {browser, context, page, SITE, goTab} from './helpers.mjs';
 import fs from 'node:fs';
 
 const results = [], errs = [];
@@ -25,7 +25,7 @@ try {
   const items = () => P.evaluate(async () => { const db = await window.claude.use('db'); return Object.fromEntries((await db.collection('items').get()).docs.map(d => [d.data().name, d.data()])); });
   const purchases = () => P.evaluate(async () => { const db = await window.claude.use('db'); return (await db.collection('purchases').get()).docs.map(d => Object.assign({id:d.id}, d.data())); });
 
-  await P.getByRole('tab', {name:'Buying'}).click();
+  await goTab(P, 'Buying');
   await P.getByText('No purchases yet').waitFor({timeout:8000});
   check(true, 'the Buying tab is there and empty at first');
   await P.screenshot({path:'/tmp/purchasing-empty.png'});
@@ -161,7 +161,7 @@ try {
   check(p3 && p3.vendor === 'Box Co' && p3.received && p3.lines.length === 2 && p3.lines.every(l => l.itemId && l.in), 'bringing in stock saves a received purchase linked to the items');
 
   // Delete.
-  await P.getByRole('tab', {name:'Buying'}).click();
+  await goTab(P, 'Buying');
   await P.locator('.billrow', {hasText:'PO-0002'}).click();
   await P.getByRole('button', {name:'Delete purchase'}).click();
   await P.getByRole('button', {name:'Delete', exact:true}).click();

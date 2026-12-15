@@ -59,10 +59,19 @@ try {
   check(true, 'a new offer shows its count on the Sell to us tab');
   if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'stockroom-sell-tab.png')});
   await P.setViewportSize({width:390, height:844});
-  await P.getByRole('button', {name:/^Sell to us \(1\)/}).waitFor({timeout:10000});
-  check(await P.getByRole('tab', {name:'Buying'}).getAttribute('aria-selected') === 'true' && !(await P.getByRole('tab', {name:/^Sell to us/}).isVisible()),
-    'on a phone the Sell to us tab folds back into Buying, with its count on the chip');
-  if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'stockroom-sell-phone.png')});
+  await P.locator('#moreTab .tcount', {hasText:'1'}).waitFor({timeout:10000});
+  check(!(await P.getByRole('tab', {name:/^Sell to us/}).isVisible()) && await P.locator('#moreTab').getAttribute('aria-selected') === 'true',
+    'on a phone the bottom bar shows More (selected, with the count) in place of the portal tabs');
+  if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'stockroom-phone-bar.png')});
+  await P.locator('#moreTab').click();
+  const more = P.getByRole('dialog', {name:'More'});
+  check((await more.locator('.att').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).join(' | ').startsWith('Order portal › | Sell to us 1 ›'), 'More lists Order portal, then Sell to us with its count');
+  if (SHOTS){ await P.waitForTimeout(3500); await P.screenshot({path:path.join(SHOTS, 'stockroom-phone-more.png')}); }
+  await more.getByRole('button', {name:/Order portal/}).click();
+  await P.getByText('Wholesale customers see your stock').waitFor({timeout:10000});
+  check(true, 'More → Order portal opens the order portal on a phone');
+  await P.locator('#moreTab').click();
+  await P.getByRole('dialog', {name:'More'}).getByRole('button', {name:/Sell to us/}).click();
   await P.setViewportSize({width:1280, height:900});
   await P.getByRole('tab', {name:/^Sell to us/}).waitFor({timeout:10000});
   const row = P.locator('.billrow', {hasText:'Riley Chen'}).first();

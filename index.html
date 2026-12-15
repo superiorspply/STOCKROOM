@@ -266,10 +266,16 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
   .hcol{display:contents}
 }
 .tabs button[hidden]{display:none}.tabs .tl-long{display:none}
-.tabs .dtab{display:none}
+.tabs .moretab{position:relative}
+.tabs .moretab .tcount{position:absolute;top:3px;left:calc(50% + 6px);margin:0;min-width:17px;padding:0 4px;font-size:10px;line-height:16px}
+@media (max-width:999px){.tabs .mtab,.tabs .mtab .tcount{display:none}}
+@media (min-width:1000px){.tabs .moretab,.tabs .moretab[hidden]{display:none}}
+.morelist .att svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;margin-right:12px}
+.morelist .att{display:flex;align-items:center}
+.morelist .attl{flex:1}
+.morelist .tcount{min-width:22px;padding:1px 7px;margin-right:8px;border-radius:11px;background:var(--bad);color:#fff;font-size:12px;font-weight:600;text-align:center}
 .tabs .tcount{margin-left:auto;min-width:22px;padding:1px 7px;border-radius:11px;background:var(--bad);color:#fff;font-size:12px;font-weight:600;text-align:center}
 .tabs .tcount[hidden]{display:none}
-@media (min-width:1000px){.tabs .dtab:not([hidden]){display:flex}}
 body.homewide .tabs .tcount{display:none}
 .widebtn{margin-left:auto;display:none;align-items:center;gap:6px;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:500;cursor:pointer}
 .widebtn:hover{color:var(--ink);border-color:var(--line2)}.widebtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -626,15 +632,16 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
 <nav class="tabs" role="tablist">
   <div class="sidebrand" role="presentation"><img class="logo" alt="" width="44" height="44"><div><b>Stockroom</b><span>x Stockroom</span></div></div>
   <button role="tab" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/></svg>Home</button>
-  <button role="tab" data-tab="portal" class="dtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v9h14v-9M10 21v-5h4v5"/></svg>Order portal<span class="tcount" hidden></span></button>
-  <button role="tab" data-tab="sell" class="dtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Sell to us<span class="tcount" hidden></span></button>
+  <button role="tab" data-tab="portal" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v9h14v-9M10 21v-5h4v5"/></svg>Order portal<span class="tcount" hidden></span></button>
+  <button role="tab" data-tab="sell" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Sell to us<span class="tcount" hidden></span></button>
   <button role="tab" data-tab="inventory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5v-9Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg>Inventory</button>
   <button role="tab" data-tab="customers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .7 3.5 2.5 3.5 5.7"/></svg>Customers</button>
   <button role="tab" data-tab="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>Orders</button>
   <button role="tab" data-tab="sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2Z"/><path d="M9 8h6M9 12h6"/></svg>Sales</button>
-  <button role="tab" data-tab="purchases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H7"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>Buying</button>
-  <button role="tab" data-tab="accountant" aria-label="Accountant" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h2M12 18h4"/></svg><span class="tl-long">Accountant</span><span class="tl-short" aria-hidden="true">Money</span></button>
-  <button role="tab" data-tab="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
+  <button role="tab" data-tab="purchases" class="mtab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H7"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>Buying</button>
+  <button role="tab" data-tab="accountant" class="mtab" aria-label="Accountant" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h2M12 18h4"/></svg><span class="tl-long">Accountant</span><span class="tl-short" aria-hidden="true">Money</span></button>
+  <button role="tab" data-tab="reports" class="mtab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
+  <button type="button" class="moretab" id="moreTab" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>More<span class="tcount" hidden></span></button>
 </nav>
 <div id="modalRoot"></div>
 <div class="toast" id="toast" hidden></div>
@@ -2090,11 +2097,9 @@ function renderReports(){
   if (!state.loaded.sales || !state.loaded.items || !state.loaded.customers || !state.loaded.invoices){ host.append(h('p',{class:'empty'},'Loading reports…')); return; }
   if (state.rview==='tiktok' && !state.tiktokOn) state.rview = 'sales';
   if ((state.rview==='apps' || state.rview==='portal') && !state.isAdmin) state.rview = 'sales';
-  const pw = portalWaiting();
-  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']], state.isAdmin ? (isDesk() ? [] : [['portal','Order portal'+(pw ? ' ('+pw+')' : '')]]).concat([['apps','Applications']]) : []).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
+  host.append(h('div',{class:'chips'}, [['sales','Sales'],['shipping','Shipping']].concat(state.tiktokOn ? [['tiktok','TikTok Shop']] : [], [['bills','Bills']], state.isAdmin ? [['apps','Applications']] : []).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.rview===k),onclick:()=>{ state.rview = k; renderList(); }}, l))));
   if (state.rview==='bills'){ renderBills(); return; }
   if (state.rview==='apps'){ renderApplications(); return; }
-  if (state.rview==='portal'){ renderPortal(); return; }
   host.append(rangeChips(state.rrange, renderList));
   const b = rangeBounds(state.rrange);
   if (state.rview==='shipping'){ renderShipping(b); return; }
@@ -4968,8 +4973,7 @@ function renderPurchasing(){
     h('div',{}, h('b',{}, 'Buying'), h('span',{}, 'What you buy from your suppliers. Receive a purchase to add it to your inventory.')),
     h('button',{class:'btn primary',type:'button',style:'white-space:nowrap',onclick:()=>openPurchaseForm()}, '+ New purchase')));
   const v = state.pview || 'list';
-  const vchips = ()=>h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers'],['cats','Categories']].concat(isDesk() ? [] : [['sell','Sell to us'+(sellWaiting() ? ' ('+sellWaiting()+')' : '')]]).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l)));
-  if (v==='sell'){ host.append(vchips()); renderSellOffers(); return; }
+  const vchips = ()=>h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers'],['cats','Categories']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l)));
   if (!all.length){
     host.append(vchips());
     host.append(h('div',{class:'row wide billempty'}, h('b',{}, 'No purchases yet'),
@@ -5761,16 +5765,12 @@ function renderList(){
 
 function renderTab(){
   if (!state.isAdmin && ['reports','purchases','accountant','portal','sell'].includes(state.tab)) state.tab = 'inventory';
-  /* Order portal and Sell to us have their own tabs in the desktop sidebar; on phones they stay under Reports and Buying */
-  if (isDesk()){
-    if (state.tab==='reports' && state.rview==='portal'){ state.tab = 'portal'; state.rview = 'sales'; }
-    if (state.tab==='purchases' && state.pview==='sell'){ state.tab = 'sell'; state.pview = 'list'; }
-  } else {
-    if (state.tab==='portal'){ state.tab = 'reports'; state.rview = 'portal'; }
-    if (state.tab==='sell'){ state.tab = 'purchases'; state.pview = 'sell'; }
-  }
+  /* Order portal and Sell to us are tabs of their own (in the sidebar on desktop, under More on phones) */
+  if (state.tab==='reports' && state.rview==='portal'){ state.tab = 'portal'; state.rview = 'sales'; }
+  if (state.tab==='purchases' && state.pview==='sell'){ state.tab = 'sell'; state.pview = 'list'; }
   if (state.tab==='accountant' && state.tiktokOn===false) state.tab = 'reports';
-  document.querySelectorAll('.tabs button').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (['reports','purchases','portal','sell'].includes(b.dataset.tab)) b.hidden = !state.isAdmin;
+  const more = $('#moreTab'); more.hidden = !state.isAdmin; more.setAttribute('aria-selected', String(['portal','sell','purchases','accountant','reports'].includes(state.tab)));
+  document.querySelectorAll('.tabs button[data-tab]').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (['reports','purchases','portal','sell'].includes(b.dataset.tab)) b.hidden = !state.isAdmin;
     if (b.dataset.tab==='accountant') b.hidden = !(state.isAdmin && state.tiktokOn); });
   const view = $('#view'); view.replaceChildren();
   if (state.tab==='inventory'){
@@ -5795,11 +5795,25 @@ function renderTab(){
 }
 function syncTabCounts(){
   [['portal', portalWaiting()], ['sell', sellWaiting()]].forEach(([t,n])=>{ const c = document.querySelector('.tabs [data-tab="'+t+'"] .tcount'); if (c){ c.textContent = String(n); c.hidden = !n; } });
+  const m = document.querySelector('#moreTab .tcount'), n = portalWaiting() + sellWaiting();
+  if (m){ m.textContent = String(n); m.hidden = !n; }
 }
+/* phones: the bottom bar keeps the everyday tabs; More opens the rest */
+const MORE_TABS = ['portal','sell','purchases','accountant','reports'];
+function openMore(){
+  const counts = {portal:portalWaiting(), sell:sellWaiting()};
+  const list = MORE_TABS.map(t=>document.querySelector('.tabs [data-tab="'+t+'"]')).filter(b=>b && !b.hidden).map(b=>{
+    const t = b.dataset.tab, label = t==='accountant' ? 'Accountant' : b.textContent.replace(/\d+$/,'').trim();
+    return h('button',{class:'att billrow',type:'button','aria-current':t===state.tab ? 'page' : null,onclick:()=>{ closeSheet(); state.tab = t; renderTab(); window.scrollTo(0,0); }},
+      b.querySelector('svg').cloneNode(true), h('span',{class:'attl'}, h('span',{}, label)), counts[t] ? h('span',{class:'tcount'}, String(counts[t])) : null, h('span',{class:'attc','aria-hidden':'true'},'›'));
+  });
+  openSheet('More', h('div',{class:'row wide morelist'}, list));
+}
+$('#moreTab').addEventListener('click', openMore);
 
 let rzT = null, lastDesk = isDesk();
 window.addEventListener('resize', ()=>{ clearTimeout(rzT); rzT = setTimeout(()=>{ if (isDesk()!==lastDesk && ['inventory','portal','sell','reports','purchases'].includes(state.tab) && !document.querySelector('.backdrop')){ lastDesk = isDesk(); renderTab(); return; } if (state.tab==='home' || isDesk()!==lastDesk){ lastDesk = isDesk(); if (host && !document.querySelector('.backdrop')) renderList(); } }, 200); });
-document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click', ()=>{ state.tab = b.dataset.tab; renderTab(); window.scrollTo(0,0); }));
+document.querySelectorAll('.tabs button[data-tab]').forEach(b=>b.addEventListener('click', ()=>{ state.tab = b.dataset.tab; renderTab(); window.scrollTo(0,0); }));
 $('#exportBtn').addEventListener('click', openExport);
 $('#tvBtn').addEventListener('click', ()=>openTV());
 $('#askBtn').addEventListener('click', ()=>openAsk());

@@ -38,3 +38,11 @@ export async function page(ctx, errors){
   p.on('response', async r => { if (r.status() >= 400) errors.push('http ' + r.status() + ' ' + r.request().method() + ' ' + r.url() + ' ' + (await r.text().catch(() => '')).slice(0, 160)); });
   return p;
 }
+
+// Opens one of the app's main tabs. On a phone, Order portal, Sell to us, Buying, Accountant and Reports sit under More.
+export async function goTab(P, name){
+  const tab = P.locator('.tabs').getByRole('tab', {name});
+  if (await tab.isVisible()) return tab.click();
+  await P.locator('#moreTab').click();
+  await P.getByRole('dialog', {name:'More'}).getByRole('button', {name}).click();
+}

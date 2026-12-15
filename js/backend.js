@@ -532,6 +532,53 @@ const runtime = {
       }
     };
   },
+  // "Sell to us" page (sell.html): its settings, sellers and their offers. Owners and admins only.
+  sell(){
+    const setupMsg = 'The sell page is not set up in the database yet. Run the sell portal migration in Supabase.';
+    const fail = error => { throw new Error(/relation|function|schema cache|does not exist/i.test(error.message) ? setupMsg : appError(error).message); };
+    const photoCache = new Map();
+    return {
+      // {key, enabled, welcome, url} or null when the sell page has not been set up.
+      async settings(){
+        const {data, error} = await sb.from('sell_settings').select('sell_key, enabled, welcome').eq('company_id', S.company.id).maybeSingle();
+        if (error) fail(error);
+        return data ? {key:data.sell_key, enabled:data.enabled, welcome:data.welcome || '', url:new URL('sell.html?shop=' + encodeURIComponent(data.sell_key), siteUrl()).href} : null;
+      },
+      async setSettings(key, enabled, welcome){
+        const {data, error} = await sb.rpc('sell_set', {cid:S.company.id, key, on_off:enabled !== false, welcome_text:welcome || ''});
+        if (error) fail(error);
+        return data;
+      },
+      async sellers(){
+        const {data, error} = await sb.from('sell_accounts').select('*').eq('company_id', S.company.id).order('created_at', {ascending:false}).limit(1000);
+        if (error) fail(error);
+        return data || [];
+      },
+      async setSeller(userId, status){
+        const {error} = await sb.rpc('sell_account_set', {cid:S.company.id, member:userId, new_status:status});
+        if (error) fail(error);
+      },
+      async offers(){
+        const {data, error} = await sb.from('sell_offers').select('*').eq('company_id', S.company.id).order('created_at', {ascending:false}).limit(500);
+        if (error) fail(error);
+        return data || [];
+      },
+      // action: accept | counter (prices: one per line) | decline (reply needed) | bought (purchaseNo) | reopen
+      async answer(id, action, opts){
+        const o = opts || {};
+        const {data, error} = await sb.rpc('sell_offer_set', {cid:S.company.id, offer_id:id, action, prices:o.prices || null, reply_text:o.reply || '', purchase:o.purchaseNo || ''});
+        if (error) fail(error);
+        return data;
+      },
+      // A seller's photo as a URL the page can show (the bucket is private).
+      async photo(path){
+        if (photoCache.has(path)) return photoCache.get(path);
+        const {data, error} = await sb.storage.from('offers').download(path);
+        if (error || !data) return '';
+        const url = URL.createObjectURL(data); photoCache.set(path, url); return url;
+      }
+    };
+  },
   assets(){
     return {
       async upload(blob, opts){

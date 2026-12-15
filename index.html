@@ -2323,6 +2323,180 @@ async function portalInvoiced(orderId, invNo){
   catch(e){ setBanner('The invoice was made, but the portal order could not be marked invoiced: '+e.message); }
 }
 
+/* ---------- "Sell to us" page (Buying → Sell to us) ---------- */
+// People who want to sell stock to the business send offers from sell.html?shop=<key>. Owners and admins answer
+// them here (accept, counter with their own price each, or decline), and an agreed offer becomes a purchase
+// (openPurchaseForm with prefill.sellOffer, which marks the offer bought when the purchase is saved).
+const SO_STATUS = [['new','New'],['countered','Countered'],['accepted','Agreed'],['bought','Bought'],['declined','Declined'],['passed','Seller said no'],['withdrawn','Withdrawn']];
+const SO_COND = {new:'New', new_no_box:'New, no box', used:'Used'};
+const soBadge = o => h('span',{class:'badge '+({new:'b-bad',countered:'b-q',accepted:'b-in',bought:'b-in'}[o.status] || 'b-out')}, (SO_STATUS.find(x=>x[0]===o.status) || [0,o.status])[1] + (o.status==='bought' && o.purchase_no ? ' · '+o.purchase_no : ''));
+let sellApi = null;
+async function sellRuntime(){ if (!sellApi) sellApi = await window.claude.use('sell'); return sellApi; }
+async function loadSell(quiet){
+  if (state.sellLoading || !state.isAdmin) return;
+  state.sellLoading = true;
+  try {
+    const api = await sellRuntime();
+    const [settings, sellers, offers] = await Promise.all([api.settings(), api.sellers(), api.offers()]);
+    state.sell = {settings, sellers, offers}; state.sellErr = '';
+  } catch(e){ state.sellErr = e.message || 'Could not load the sell page.'; if (!state.sell) state.sell = {settings:null, sellers:[], offers:[]}; }
+  state.sellLoading = false; state.sellAt = Date.now();
+  if (state.tab==='purchases' && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
+}
+setInterval(()=>{ if (state.isAdmin && state.status==='live' && !document.hidden && Date.now()-(state.sellAt||0) > (state.tab==='purchases' && state.pview==='sell' ? 55000 : 300000)) loadSell(true); }, 15000);
+const sellWaiting = () => state.sell ? state.sell.offers.filter(o=>o.status==='new').length : 0;
+const sellerOf = o => (state.sell && state.sell.sellers || []).find(a=>a.user_id===o.user_id) || null;
+const sellerName = a => a ? a.name : 'Seller';
+const soUnits = o => (o.lines||[]).reduce((s,l)=>s+int(l.qty),0);
+const soLineText = l => [l.sku, l.size ? 'size '+l.size : '', SO_COND[l.condition] || '', catLabel(catKey(l.category||'other'))].filter(Boolean).join(' · ');
+
+function renderSellOffers(){
+  if (!state.sell){ host.append(h('p',{class:'empty'},'Loading offers…')); loadSell(); return; }
+  const S = state.sell;
+  if (state.sellErr) host.append(h('p',{class:'err',style:'margin:0 2px 12px'}, state.sellErr));
+  host.append(h('div',{class:'billtop',style:'margin:0 0 10px'},
+    h('div',{}, h('span',{}, 'People who want to sell to you send offers from your sell page. Accept, counter or decline, then turn a deal into a purchase.')),
+    h('button',{class:'btn',type:'button',style:'white-space:nowrap',onclick:()=>{ toast('Checking for new offers…'); loadSell(); }}, 'Refresh')));
+  host.append(h('div',{class:'sum'}, stat(String(sellWaiting()),'new offers'), stat(String(S.offers.filter(o=>o.status==='accepted').length),'agreed, not bought yet'), stat(String(S.sellers.length),'sellers')));
+  host.append(sellSettingsCard(S.settings));
+  const f = state.sofilter || 'open';
+  const open = o => ['new','countered','accepted'].includes(o.status);
+  host.append(h('div',{class:'chips'}, [['open','Open '+S.offers.filter(open).length],['new','New '+sellWaiting()],['bought','Bought'],['closed','Closed'],['all','All']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(f===k),onclick:()=>{ state.sofilter = k; renderList(); }}, l))));
+  const list = S.offers.filter(o=>f==='all' || (f==='open' && open(o)) || (f==='closed' && ['declined','passed','withdrawn'].includes(o.status)) || o.status===f);
+  if (!list.length){ host.append(h('p',{class:'empty'}, f==='open' || f==='new' ? 'No offers waiting. New offers from sellers show up here.' : 'No offers here.')); }
+  else host.append(h('div',{class:'row wide'}, list.map(o=>{ const a = sellerOf(o), u = soUnits(o);
+    return h('button',{class:'att billrow',type:'button',onclick:()=>openSellOffer(o.id)},
+      h('span',{class:'attl'}, h('span',{}, sellerName(a)), h('small',{}, [fmtDateTime(o.created_at), fmtN(u)+' unit'+(u===1?'':'s'), (o.lines||[]).slice(0,2).map(l=>l.name).join(', ')+((o.lines||[]).length>2 ? ' +'+((o.lines||[]).length-2)+' more' : '')].join(' · ')),
+        h('span',{class:'billbadges'}, soBadge(o), (o.photos||[]).length ? h('span',{class:'badge b-out'}, (o.photos||[]).length+' photo'+((o.photos||[]).length===1?'':'s')) : null)),
+      h('span',{class:'attv'}, money(o.offer_total!=null && o.status!=='new' ? o.offer_total : o.ask_total)), h('span',{class:'attc','aria-hidden':'true'},'›')); })));
+  if (S.sellers.length){
+    host.append(h('div',{class:'grp'}, 'Sellers ', h('span',{}, String(S.sellers.length))));
+    host.append(h('div',{class:'row wide'}, S.sellers.map(a=>{ const n = S.offers.filter(o=>o.user_id===a.user_id).length;
+      return h('button',{class:'att billrow',type:'button',onclick:()=>openSeller(a.user_id)},
+        h('span',{class:'attl'}, h('span',{}, a.name), h('small',{}, [a.email, a.phone, n+' offer'+(n===1?'':'s')].filter(Boolean).join(' · ')), a.status==='blocked' ? h('span',{class:'billbadges'}, h('span',{class:'badge b-out'}, 'Blocked')) : null),
+        h('span',{class:'attc','aria-hidden':'true'},'›')); })));
+  }
+}
+
+function sellSettingsCard(st){
+  const box = h('div',{class:'row wide',style:'margin-bottom:12px;display:grid;gap:10px;padding:16px'});
+  const err = h('p',{class:'err',style:'margin:0;min-height:0'});
+  const welcome = h('textarea',{rows:2,maxlength:'600',placeholder:'Message sellers see (optional), e.g. We buy new sneakers in all sizes and squishies by the case. We answer within a day.'}, st ? st.welcome : '');
+  if (!st){
+    const base = String(BRAND()||'shop').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,34) || 'shop';
+    const key = h('input',{class:'search',value:base+'-buys','aria-label':'Link name',autocomplete:'off',spellcheck:'false'});
+    const on = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+      on.disabled = true; err.textContent = '';
+      try { await (await sellRuntime()).setSettings(key.value, true, welcome.value); toast('Your sell page is on'); await loadSell(); }
+      catch(e){ err.textContent = e.message; on.disabled = false; }
+    }}, 'Turn on the sell page');
+    box.append(h('b',{}, 'Set up your sell page'), h('span',{class:'hint'}, 'Pick a short name for your link (letters, numbers and dashes). Share it with people who want to sell to you. They make an account, send what they have with photos and their price, and you answer here.'), key, welcome, err, h('div',{}, on));
+    return box;
+  }
+  const save = async (enabled)=>{ err.textContent = ''; try { await (await sellRuntime()).setSettings(st.key, enabled, welcome.value); toast(enabled===st.enabled ? 'Saved' : enabled ? 'Sell page is on' : 'Sell page switched off'); await loadSell(); } catch(e){ err.textContent = e.message; } };
+  box.append(
+    h('div',{style:'display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap'},
+      h('div',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, st.enabled ? 'Your sell page is on' : 'Your sell page is off'), h('span',{class:'hint',style:'overflow-wrap:anywhere'}, st.url)),
+      h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
+        h('button',{class:'btn primary',type:'button',onclick:async()=>{ try { await navigator.clipboard.writeText(st.url); toast('Link copied. Send it to people who want to sell to you.'); } catch(e){ toast('Press and hold the link to copy it.'); } }}, 'Copy link'),
+        h('a',{class:'btn',href:st.url,target:'_blank',rel:'noopener',style:'text-decoration:none;color:inherit'}, 'Open'),
+        h('button',{class:'btn',type:'button',onclick:()=>save(!st.enabled)}, st.enabled ? 'Switch off' : 'Switch on'))),
+    h('details',{}, h('summary',{style:'cursor:pointer;color:var(--muted);font-size:14px'}, 'Message for sellers'), h('div',{style:'display:grid;gap:8px;margin-top:8px'}, welcome, h('div',{}, h('button',{class:'btn',type:'button',onclick:()=>save(st.enabled)}, 'Save message')))),
+    err);
+  return box;
+}
+
+function openSeller(userId){
+  const a = (state.sell && state.sell.sellers || []).find(x=>x.user_id===userId); if (!a) return;
+  const err = h('p',{class:'err'});
+  const set = async status=>{ err.textContent = ''; try { await (await sellRuntime()).setSeller(a.user_id, status); closeSheet(); toast(status==='blocked' ? 'Blocked. They can no longer send offers.' : 'Unblocked'); await loadSell(); } catch(e){ err.textContent = e.message; } };
+  const line = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere'}, v)) : null;
+  const offers = state.sell.offers.filter(o=>o.user_id===a.user_id);
+  openSheet(a.name, h('div',{style:'display:grid;gap:14px'},
+    h('div',{class:'hint'}, 'Seller since '+fmtDate(a.created_at)+(a.status==='blocked' ? ' · Blocked' : '')),
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Gets paid by', a.payout)),
+    offers.length ? h('div',{class:'row wide'}, offers.map(o=>h('button',{class:'att billrow',type:'button',onclick:()=>openSellOffer(o.id)},
+      h('span',{class:'attl'}, h('span',{}, fmtDateTime(o.created_at)), h('span',{class:'billbadges'}, soBadge(o))), h('span',{class:'attv'}, money(o.offer_total!=null && o.status!=='new' ? o.offer_total : o.ask_total))))) : null,
+    err,
+    h('div',{class:'foot'}, a.status==='blocked' ? h('button',{class:'btn primary',type:'button',onclick:()=>set('active')}, 'Unblock') : h('button',{class:'btn',type:'button',onclick:()=>set('blocked')}, 'Block this seller'))));
+}
+
+function openSellOffer(id){
+  const o = (state.sell && state.sell.offers || []).find(x=>x.id===id); if (!o) return;
+  const a = sellerOf(o);
+  const err = h('p',{class:'err'});
+  const canAnswer = ['new','countered'].includes(o.status);
+  const reply = h('textarea',{rows:2,maxlength:'600',placeholder:'A note for the seller (they see it)'}, o.reply || '');
+  // Our price each, one box per line, starting from the counter we sent or their asking price.
+  const ours = (o.lines||[]).map((l,i)=>h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',style:'width:96px;text-align:right','aria-label':'Your price each for '+l.name,value:String(o.offer && o.offer[i]!=null ? o.offer[i] : l.price)}));
+  const ourTotal = h('b',{});
+  const sum = ()=>{ ourTotal.textContent = money(round2((o.lines||[]).reduce((s,l,i)=>s+num(ours[i].value)*int(l.qty),0))); };
+  ours.forEach(x=>x.addEventListener('input', sum)); sum();
+  const act = async (action, opts)=>{
+    err.textContent = '';
+    if (action==='decline' && !reply.value.trim()){ err.textContent = 'Add a short reply for the seller.'; reply.focus(); return; }
+    try {
+      await (await sellRuntime()).answer(o.id, action, Object.assign({reply:reply.value.trim()}, opts||{}));
+      closeSheet(); toast({accept:'Offer accepted. Make the purchase when you have the items.', counter:'Counter sent. The seller sees it on their page.', decline:'Offer declined', reopen:'Offer is new again'}[action] || 'Saved');
+      await loadSell();
+    } catch(e){ err.textContent = e.message; }
+  };
+  const counter = ()=>{
+    const prices = ours.map(x=>x.value.trim()==='' ? null : round2(num(x.value)));
+    if (prices.some(p=>p==null || p<0)){ err.textContent = 'Give a price for every item.'; return; }
+    if (prices.every((p,i)=>p===round2(num(o.lines[i].price)))){ err.textContent = 'Those are their prices. Tap Accept their price instead, or change a price to counter.'; return; }
+    act('counter', {prices});
+  };
+  const photos = h('div',{style:'display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px'});
+  (o.photos||[]).forEach(p=>{
+    const img = h('img',{alt:'Seller photo',style:'width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:var(--surface2);cursor:zoom-in'});
+    const link = h('a',{target:'_blank',rel:'noopener'}, img);
+    photos.append(link);
+    sellRuntime().then(api=>api.photo(p)).then(u=>{ if (u){ img.src = u; link.href = u; } });
+  });
+  const agreed = o.status==='accepted' || o.status==='bought';
+  const priceOf = i => agreed && o.offer && o.offer[i]!=null ? num(o.offer[i]) : num(o.lines[i].price);
+  openSheet('Offer from '+sellerName(a), h('div',{style:'display:grid;gap:12px'},
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, soBadge(o), h('span',{class:'hint'}, 'Sent '+fmtDateTime(o.created_at))),
+    a ? h('button',{class:'hint linkish',type:'button',style:'background:none;border:0;padding:0;text-align:left;cursor:pointer;color:var(--muted)',onclick:()=>openSeller(a.user_id)}, [a.email, a.phone, a.payout ? 'paid by '+a.payout : ''].filter(Boolean).join(' · ')) : null,
+    (o.photos||[]).length ? photos : null,
+    h('div',{class:'row wide',style:'display:grid;gap:0'}, (o.lines||[]).map((l,i)=>h('div',{class:'hrow2',style:'gap:10px'},
+      h('span',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, fmtN(l.qty)+' × '+l.name), h('span',{class:'hint'}, soLineText(l)),
+        h('span',{class:'hint'}, 'They ask '+money(l.price)+' each'+(o.offer && o.offer[i]!=null && !canAnswer && !agreed ? ' · you offered '+money(o.offer[i]) : '')+(agreed ? ' · agreed '+money(priceOf(i)) : ''))),
+      canAnswer ? h('label',{style:'display:grid;gap:2px;justify-items:end'}, h('span',{class:'hint'}, 'Your price'), ours[i]) : h('b',{}, money(round2(priceOf(i)*int(l.qty)))))) ),
+    h('div',{style:'display:flex;justify-content:space-between;font-weight:700'}, h('span',{}, 'They ask'), h('span',{}, money(o.ask_total))),
+    canAnswer ? h('div',{style:'display:flex;justify-content:space-between;font-weight:700'}, h('span',{}, 'Your prices'), ourTotal) : null,
+    agreed && o.offer_total!=null ? h('div',{style:'display:flex;justify-content:space-between;font-weight:700'}, h('span',{}, 'Agreed'), h('span',{}, money(o.offer_total))) : null,
+    o.note ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Their note'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.note)) : null,
+    !canAnswer && o.reply ? h('div',{}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Your note to them'), h('p',{style:'margin:0;white-space:pre-wrap'}, o.reply)) : null,
+    o.status==='countered' ? h('p',{class:'hint',style:'margin:0'}, 'You sent a counter. The seller can accept it or say no on their page. You can still change it, accept their price, or decline.') : null,
+    canAnswer || o.status==='accepted' ? field('Note for the seller', reply) : null,
+    err,
+    canAnswer ? h('div',{class:'foot',style:'flex-wrap:wrap'},
+      h('button',{class:'btn',type:'button',onclick:()=>act('decline')}, 'Decline'),
+      h('button',{class:'btn',type:'button',onclick:counter}, o.status==='countered' ? 'Send new counter' : 'Counter with your prices'),
+      h('button',{class:'btn primary',type:'button',onclick:()=>act('accept')}, 'Accept their price')) : null,
+    o.status==='accepted' ? h('div',{class:'foot',style:'flex-wrap:wrap'},
+      h('button',{class:'btn',type:'button',onclick:()=>act('decline')}, 'Call off the deal'),
+      h('button',{class:'btn primary',type:'button',onclick:()=>{ closeSheet(); sellToPurchase(o); }}, 'Make purchase')) : null,
+    o.status==='bought' && o.purchase_no ? h('button',{class:'btn',type:'button',onclick:()=>{ const p = (state.purchases||[]).find(x=>x.no===o.purchase_no); closeSheet(); if (p) openPurchase(p.id); else toast('Could not find '+o.purchase_no); }}, 'Open '+o.purchase_no) : null,
+    o.status==='declined' ? h('button',{class:'btn',type:'button',onclick:()=>act('reopen')}, 'Move back to new') : null));
+}
+
+// An agreed offer as a new purchase: the seller as the supplier and each line at the agreed price.
+function sellToPurchase(o){
+  const a = sellerOf(o);
+  const bySku = sku => sku ? state.items.find(it=>String(it.sku||'').trim().toLowerCase()===String(sku).trim().toLowerCase()) : null;
+  const lines = (o.lines||[]).map((l,i)=>{ const it = bySku(l.sku), cat = catKey(l.category||'other');
+    return {itemId:it ? it.id : '', name:it ? it.name : l.name, sku:it ? it.sku : (l.sku||''), size:l.size||'', sizeType:l.size ? (it && it.sizeType) || (cat==='clothing' ? 'apparel' : '') : '', cat:it ? catKey(it.category) : cat, tiktok:!!(it && it.tiktok), qty:int(l.qty), cost:num(o.offer && o.offer[i]!=null ? o.offer[i] : l.price)}; });
+  openPurchaseForm(null, {vendor:a ? a.name : '', contact:a ? [a.phone, a.email, a.payout ? 'Paid by '+a.payout : ''].filter(Boolean).join('\n') : '', lines,
+    note:['From the sell page', o.note ? 'Their note: '+o.note : ''].filter(Boolean).join('. '), sellOffer:o.id});
+}
+async function sellBought(offerId, poNo){
+  try { await (await sellRuntime()).answer(offerId, 'bought', {purchaseNo:poNo}); loadSell(true); }
+  catch(e){ setBanner('The purchase was saved, but the offer could not be marked bought: '+e.message); }
+}
+
 function renderApplications(){
   if (!state.apps){ host.append(h('p',{class:'empty'},'Loading applications…')); loadApplications(); return; }
   const all = state.apps, form = state.appForm;
@@ -4749,7 +4923,11 @@ function renderPurchasing(){
   host.append(h('div',{class:'billtop'},
     h('div',{}, h('b',{}, 'Buying'), h('span',{}, 'What you buy from your suppliers. Receive a purchase to add it to your inventory.')),
     h('button',{class:'btn primary',type:'button',style:'white-space:nowrap',onclick:()=>openPurchaseForm()}, '+ New purchase')));
+  const v = state.pview || 'list';
+  const vchips = ()=>h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers'],['cats','Categories'],['sell','Sell to us'+(sellWaiting() ? ' ('+sellWaiting()+')' : '')]].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l)));
+  if (v==='sell'){ host.append(vchips()); renderSellOffers(); return; }
   if (!all.length){
+    host.append(vchips());
     host.append(h('div',{class:'row wide billempty'}, h('b',{}, 'No purchases yet'),
       h('p',{}, 'Record what you buy: pallets, shoes, squishys, anything. Add the supplier, the items, what each cost and shipping. You get a purchase order PDF for your records, can record what you paid (split across Cash, Zelle, card and more), and receiving it adds the items to your inventory.'),
       h('button',{class:'btn primary',type:'button',onclick:()=>openPurchaseForm()}, '+ New purchase')));
@@ -4757,8 +4935,7 @@ function renderPurchasing(){
   }
   host.append(rangeChips(r, renderList));
   host.append(h('div',{class:'sum'}, stat(money(inRange.reduce((a,p)=>a+poTotal(p),0)), 'bought · '+rangeLabel(r)), stat(money(unpaid.reduce((a,p)=>a+puBalance(p),0)), 'still owed ('+unpaid.length+')'), stat(String(waiting.length), 'not received yet')));
-  const v = state.pview || 'list';
-  host.append(h('div',{class:'chips'}, [['list','Purchases'],['vendors','Suppliers'],['cats','Categories']].map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(v===k),onclick:()=>{ state.pview = k; renderList(); }}, l))));
+  host.append(vchips());
   if (v==='vendors'){
     const g = {};
     for (const x of savedVendors()){ const name = String(x.name||'').trim(); if (name) g[name.toLowerCase()] = {name, id:x.id, contact:x.contact||'', n:0, units:0, spent:0, owed:0, last:''}; }
@@ -4895,6 +5072,7 @@ function openPurchaseForm(id, prefill){
       Object.assign(data, {no:nextPoNo(), received:false, receivedAt:'', at:nowIso()});
       const dref = state.db.collection('purchases').doc(); pid = dref.id;
       if (!await write(()=>dref.set(data))){ save.disabled = false; return; }
+      if (P.sellOffer) sellBought(P.sellOffer, data.no);
     } else if (!await write(()=>state.db.doc('purchases/'+id).update(data))){ save.disabled = false; return; }
     poUpsert(pid, data);
     toast(p0 ? 'Purchase saved' : 'Purchase '+data.no+' saved');

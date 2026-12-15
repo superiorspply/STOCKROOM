@@ -20,6 +20,8 @@ node dev/tests/e2e.mjs     # full browser test: sign-up, company, items + photos
 node dev/tests/orders.mjs  # cart, invoice editing, orders list, sales lookup, date ranges, shipping report
 node dev/tests/tiktok.mjs  # TikTok Shop: connect through the stand-in TikTok, sync, fee breakdown
 node dev/tests/stockx.mjs  # StockX: save keys, connect through the stand-in StockX, price lookup, token refresh
+node dev/tests/sell.mjs    # Sell to us: a seller signs up, sends an offer with a photo, accepts a counter
+node dev/tests/sell-review.mjs  # Sell to us in Stockroom: turn it on, counter, Make purchase
 node dev/tests/shots.mjs /tmp   # screenshots of the sign-up and account screens
 ```
 

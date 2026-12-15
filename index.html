@@ -2162,6 +2162,22 @@ setInterval(()=>{ if (state.isAdmin && state.status==='live' && !document.hidden
 const portalWaiting = () => state.portal ? state.portal.orders.filter(o=>o.status==='new').length + state.portal.accounts.filter(a=>a.status==='pending').length : 0;
 const portalAccountOf = o => (state.portal && state.portal.accounts || []).find(a=>a.user_id===o.user_id) || null;
 const portalWho = a => a ? (a.shop ? a.shop+' · '+a.name : a.name) : 'Customer';
+// One "label: value" row on the portal sheets; a phone or email becomes a link.
+const portalLine = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere;white-space:pre-line;text-align:right'}, v)) : null;
+// Who placed a portal order and where it goes: the linked Stockroom customer's details first (they may have been
+// updated since), else what the customer gave when they signed up.
+function portalContact(a){
+  if (!a) return null;
+  const c = a.customer_id ? state.customers.find(x=>x.id===a.customer_id) : null;
+  const phone = (c && c.phone) || a.phone || '', email = (c && c.email) || a.email || '';
+  const addrs = c ? addrList(c) : [];
+  const ship = addrs.length ? addrs.map(x=>(addrs.length>1 && x.label ? x.label+': ' : '')+x.text).join('\n') : (a.address || '');
+  return h('div',{class:'row wide pcontact',style:'display:grid;gap:2px'},
+    portalLine('Name', a.name), portalLine('Shop', a.shop),
+    portalLine('Phone', phone, phone ? 'tel:'+phone.replace(/[^\d+]/g,'') : null),
+    portalLine('Email', email, email ? 'mailto:'+email : null),
+    portalLine('Ship to', ship));
+}
 
 function renderPortal(){
   if (!state.portal){ host.append(h('p',{class:'empty'},'Loading the order portal…')); loadPortal(); return; }
@@ -2256,7 +2272,7 @@ function openPortalAccount(userId){
     try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); }
     catch(e){ err.textContent = e.message; }
   };
-  const line = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere'}, v)) : null;
+  const line = portalLine;
   openSheet(portalWho(a), h('div',{style:'display:grid;gap:14px'},
     h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, paBadge(a), h('span',{class:'hint'}, 'Signed up '+fmtDate(a.created_at))),
     h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Ship to', (a.address||'').replace(/\n/g, ', '))),
@@ -2303,7 +2319,7 @@ function openPortalOrder(id){
   };
   openSheet('Order from '+portalWho(a), h('div',{style:'display:grid;gap:12px'},
     h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, poBadge(o), h('span',{class:'hint'}, fmtDateTime(o.created_at))),
-    a ? h('div',{class:'hint'}, [a.email, a.phone].filter(Boolean).join(' · ')) : null,
+    portalContact(a),
     h('div',{class:'row wide',style:'display:grid;gap:0'}, checks.map(c=>h('div',{class:'hrow2'},
       h('span',{style:'display:grid;gap:2px;min-width:0'}, h('b',{}, fmtN(c.q)+' × '+(c.l.name || 'Item')+(c.l.size && c.l.size!=='Unsized' ? ' · size '+c.l.size : '')),
         h('span',{class:'hint'}, (c.l.sku ? c.l.sku+' · ' : '')+(c.l.on_request ? 'Price on request'+(c.it && c.now > 0 ? ' · now '+money(c.now) : ' · you set it on the invoice') : money(c.l.price)+' each when ordered'+(c.it && round2(c.now)!==round2(c.l.price) ? ' · now '+money(c.now) : '')))),

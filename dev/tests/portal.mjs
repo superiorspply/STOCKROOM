@@ -91,7 +91,9 @@ try {
   // Owner turns it into an invoice.
   await P.getByRole('button', {name:'Refresh'}).click();
   await P.locator('.billrow', {hasText:'Corner Shop'}).filter({hasText:'unit'}).click();
-  check((await P.locator('.sheet').textContent()).includes('Price on request'), 'the owner sees which lines are price on request');
+  const orderSheet = await P.locator('.sheet').textContent();
+  check(orderSheet.includes('Price on request'), 'the owner sees which lines are price on request');
+  check(orderSheet.includes('(908) 555-0142') && orderSheet.includes('12 Market St') && orderSheet.includes('Hackettstown, NJ 07840'), 'the order shows the customer phone and shipping address');
   await P.getByRole('button', {name:'Make invoice'}).click();
   await P.getByRole('button', {name:'Create invoice'}).click();
   await P.getByText(/Enter a price for No Price/).waitFor({timeout:5000});

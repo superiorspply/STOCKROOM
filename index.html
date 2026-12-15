@@ -1517,11 +1517,20 @@ function openInvoice(key){
     const ok = await write(()=>state.db.doc('settings/invoicing').set({carryBalance:!!state.carryDefault, payLink:l, updatedAt:nowIso()}));
     if (ok){ state.payLinkDefault = l; toast(l ? 'Default payment link saved' : 'Default payment link removed'); upd(); }
   }},'Save default link');
-  const billLines = [cust ? cust.name : (first.customerName||'Walk-in customer'), cust&&cust.handle, cust&&cust.phone, cust&&cust.email].filter(Boolean);
+  const billLines = [cust ? cust.name : (first.customerName||'Walk-in customer'), cust&&cust.handle].filter(Boolean);
+  // The customer's phone, email and address, with a way to add what is missing without leaving the invoice.
+  const tel = cust && cust.phone ? h('a',{href:'tel:'+cust.phone.replace(/[^\d+]/g,''),style:'color:inherit;font-weight:600'}, cust.phone) : null;
+  const mail = cust && cust.email ? h('a',{href:'mailto:'+cust.email,style:'color:inherit;overflow-wrap:anywhere'}, cust.email) : null;
+  const missing = cust ? [!cust.phone && 'phone', !addrs.length && 'address'].filter(Boolean) : [];
+  const contact = cust ? h('div',{class:'invcontact',style:'display:grid;gap:2px;margin:0 0 6px'},
+    tel ? h('div',{}, 'Phone: ', tel) : null, mail ? h('div',{}, 'Email: ', mail) : null,
+    missing.length ? h('div',{class:'hint',style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, 'No '+missing.join(' or ')+' saved for this customer.',
+      state.canWrite ? h('button',{class:'btn',type:'button',style:'padding:4px 10px;font-size:13px',onclick:()=>openCustomerForm(cust, ()=>openInvoice(key))}, 'Add '+missing.join(' & ')) : null) : null) : null;
   openSheet('Invoice '+invNumber(key), h('div',{},
     h('div',{class:'invhero'}, h('div',{}, h('span',{class:'ih1'},'Invoice'), h('b',{class:'ih2'}, invNumber(key)), h('span',{class:'ih1'}, longDate(first.at))), h('div',{style:'text-align:right'}, heroState, heroTotal)),
-    h('div',{class:'det',style:'margin:0 0 6px'}, billLines.map((t,n)=>h('div',{style:n===0?'font-weight:600':''}, t))),
-    addrs.length > 1 ? field('Bill to address', addrSel) : (addrs.length ? h('div',{class:'aitem'}, h('div',{class:'addr'}, addrs[0].text)) : (cust ? h('p',{class:'hint'},'No address saved for this customer. Add one in their profile.') : null)),
+    h('div',{class:'det',style:'margin:0 0 4px'}, billLines.map((t,n)=>h('div',{style:n===0?'font-weight:600':''}, t))),
+    contact,
+    addrs.length > 1 ? field('Bill to address', addrSel) : (addrs.length ? h('div',{class:'aitem'}, h('div',{class:'addr'}, addrs[0].text)) : null),
     h('div',{class:'hh'}, 'Items'),
     lines.map(s=>h('div',{class:'hrow'}, h('div',{class:'hmain'}, h('div',{}, qtyText(s)+' × '+lineName(s)), h('div',{class:'meta',style:'margin-top:2px'}, skuText(s) ? h('span',{class:'sku'}, skuText(s)) : null, qtySub(s) ? h('span',{}, qtySub(s)) : null, h('span',{}, eachText(s)))), h('b',{}, money(s.total)))),
     h('div',{style:'height:12px'}),
@@ -5420,7 +5429,8 @@ function openBrackets(){
   openSheet('Sort customers by spend', form);
 }
 
-function openCustomerForm(c){
+// after: what to open once it is saved (e.g. the invoice it was opened from); else the sheet just closes.
+function openCustomerForm(c, after){
   const editing = !!c; const cu = c || {};
   const name = h('input',{type:'text',value:cu.name||'',autocomplete:'off',required:true});
   const type = typeSelect(); type.value = cu.type || '';
@@ -5457,7 +5467,7 @@ function openCustomerForm(c){
       if (editing) await state.db.doc('customers/'+cu.id).update(data);
       else await state.db.collection('customers').doc().set(Object.assign({createdAt:nowIso()}, data));
     });
-    if (ok){ closeSheet(); toast(editing ? 'Saved '+data.name : 'Added '+data.name); } else btn.disabled = false;
+    if (ok){ closeSheet(); toast(editing ? 'Saved '+data.name : 'Added '+data.name); if (after) setTimeout(after, 300); } else btn.disabled = false;
   });
   openSheet(editing ? 'Edit customer' : 'Add customer', form);
 }

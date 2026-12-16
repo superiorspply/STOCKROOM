@@ -108,6 +108,29 @@ try {
   await C.locator('#tabs .tab[data-tab="orders"]').click();
   await C.getByText(/INV-\d+/).first().waitFor({timeout:15000});
   check(true, 'the customer sees their order with its invoice number');
+  check(!(await C.locator('.order .ship').count()), 'an order that has not shipped shows no tracking');
+
+  // The owner ships it with UPS: the customer sees the tracking number and a Track package link.
+  const invNo = (await C.locator('.order .badge', {hasText:/INV-\d+/}).first().textContent()).match(/INV-\d+/)[0];
+  await P.evaluate(async no => {
+    const db = await window.claude.use('db'), ref = db.doc('invoices/' + no), cur = (await ref.get()).data() || {};
+    await ref.set(Object.assign(cur, {carrier:'UPS', tracking:'1ZA1B2C30312345678', shipStatus:'shipped', shippedAt:new Date().toISOString(), trackStatus:'In transit · arrives Thu, Dec 18'}));
+  }, invNo);
+  await C.locator('#tabs .tab[data-tab="shop"]').click().catch(() => {});
+  await C.locator('#tabs .tab[data-tab="orders"]').click();
+  const ship = C.locator('.order .ship').first();
+  await ship.waitFor({timeout:15000});
+  const shipText = await ship.textContent();
+  check(shipText.includes('Shipped · UPS 1ZA1B2C30312345678') && shipText.includes('In transit · arrives Thu, Dec 18'), 'a shipped order shows the carrier, tracking number and status');
+  check(await ship.getByRole('link', {name:'Track package'}).getAttribute('href') === 'https://www.ups.com/track?tracknum=1ZA1B2C30312345678', 'Track package links to UPS tracking');
+  await P.evaluate(async no => {
+    const db = await window.claude.use('db'), ref = db.doc('invoices/' + no), cur = (await ref.get()).data() || {};
+    await ref.set(Object.assign(cur, {delivered:true, trackStatus:'Delivered Dec 18'}));
+  }, invNo);
+  await C.locator('#tabs .tab[data-tab="shop"]').click().catch(() => {});
+  await C.locator('#tabs .tab[data-tab="orders"]').click();
+  await C.locator('.order .ship', {hasText:'Delivered'}).first().waitFor({timeout:15000});
+  check((await C.locator('.order .ship').first().textContent()).includes('Delivered · UPS 1ZA1B2C30312345678'), 'a delivered order says Delivered');
 } catch(e){ results.push('FAIL ' + (e.message || e).toString().split('\n')[0]); }
 await b.close();
 for (const r of results) console.log(r);

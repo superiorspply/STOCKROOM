@@ -276,7 +276,8 @@ begin
 end $$;
 
 -- The signed-in customer's own orders, newest first.
-create or replace function public.portal_my_orders(key text)
+drop function if exists public.portal_my_orders(text);
+create function public.portal_my_orders(key text)
 returns table(id uuid, created_at timestamptz, status text, lines jsonb, note text, est_total numeric, invoice_no text, reply text)
 language plpgsql stable security definer set search_path = '' as $$
 declare cid uuid := public.portal_customer(key);

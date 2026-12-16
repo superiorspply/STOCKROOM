@@ -329,6 +329,24 @@ function openCart(){
 }
 
 /* ---------- my orders ---------- */
+// Carrier tracking pages (the same as trackUrl in index.html).
+function trackUrl(carrier, n){
+  const t = encodeURIComponent(n);
+  return carrier === 'USPS' ? 'https://tools.usps.com/go/TrackConfirmAction?tLabels=' + t
+    : carrier === 'UPS' ? 'https://www.ups.com/track?tracknum=' + t
+    : carrier === 'FedEx' ? 'https://www.fedex.com/fedextrack/?trknbr=' + t
+    : carrier === 'DHL' ? 'https://www.dhl.com/en/express/tracking.html?AWB=' + t : '';
+}
+// A shipped order: "Shipped · UPS 1Z…", the last tracking status, and a link to the carrier's page.
+function shipLine(o){
+  if (!o.tracking && !o.carrier) return null;
+  const url = o.tracking ? trackUrl(o.carrier, o.tracking) : '';
+  const status = o.track_status || (o.delivered ? 'Delivered' : '');
+  return h('div', {class:'ship', style:'margin:10px 0 0;padding:10px 12px;border-radius:12px;background:var(--bg);border:1px solid var(--line);font-size:14px'},
+    h('div', {}, h('b', {}, o.delivered ? 'Delivered' : 'Shipped'), ' · ', [o.carrier, o.tracking].filter(Boolean).join(' ')),
+    status && status !== 'Delivered' ? h('div', {class:'track-status', style:'color:var(--muted);margin-top:2px'}, status) : null,
+    url ? h('a', {class:'btn sm track', href:url, target:'_blank', rel:'noopener', style:'margin-top:8px;display:inline-flex;text-decoration:none'}, 'Track package') : null);
+}
 const STATUS = {new:['Waiting for confirmation', 'b-new'], invoiced:['Confirmed', 'b-invoiced'], declined:['Declined', 'b-declined'], cancelled:['Cancelled', 'b-cancelled']};
 async function drawOrders(){
   $('#cartbar').hidden = true;
@@ -346,6 +364,7 @@ async function drawOrders(){
         h('ul', {}, (o.lines || []).map(l => h('li', {}, fmtN(l.qty) + ' × ' + l.name + (l.size ? ' (size ' + l.size + ')' : '') + ' · ' + (l.on_request ? 'price on request' : money(l.price) + ' each')))),
         h('div', {class:'meta'}, 'Estimated total ' + money(o.est_total) + ((o.lines || []).some(l => l.on_request) ? ' plus items priced on request' : ''), o.note ? ' · Note: ' + o.note : ''),
         o.reply ? h('p', {style:'margin:8px 0 0'}, h('b', {}, 'From us: '), o.reply) : null,
+        shipLine(o),
         o.status === 'new' ? h('button', {class:'btn sm', type:'button', style:'margin-top:10px', onclick:async e => {
           e.currentTarget.disabled = true;
           const {error} = await sb.rpc('portal_cancel', {key:KEY, order_id:o.id});

@@ -1,6 +1,6 @@
 // Cart, invoice editing, orders list, sales lookup, date ranges and the shipping report.
 // Run against the local server (node dev/server.mjs): node dev/tests/orders.mjs
-import {browser, context, page, SITE} from './helpers.mjs';
+import {browser, context, page, SITE, goTab} from './helpers.mjs';
 
 import {execFileSync as runq} from 'node:child_process';
 const psqlq = q => runq('su', ['postgres', '-c', `psql -qtA -d ${process.env.DEV_DB || 'stockroom_dev'} -c "${q}"`]).toString().trim();
@@ -153,7 +153,7 @@ try {
   check(await P.locator('.sline').count() === 2, 'a date range shows the sales inside it (' + await P.locator('.sline').count() + ')');
 
   // 5. Shipping report.
-  await P.getByRole('tab', {name:'Reports'}).click();
+  await goTab(P, 'Reports');
   await P.getByRole('button', {name:'Shipping', exact:true}).click();
   await P.getByRole('button', {name:'All time'}).click();
   const sum = await P.locator('.sum').first().textContent();

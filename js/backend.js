@@ -420,6 +420,55 @@ const runtime = {
       disconnect: () => call({action:'disconnect'})
     };
   },
+  ups(){
+    // UPS is called by the ups edge function, which holds the keys and account number and keeps the sign-in fresh.
+    // Errors are Error(message) with .code ('not_setup', 'auth', 'ups', 'address', 'package', ...).
+    const call = async body => {
+      const {data, error} = await sb.functions.invoke('ups', {body:Object.assign({company_id:S.company.id}, body)});
+      if (error){
+        let j = {};
+        try { j = await error.context.json(); } catch(e){}
+        const err = new Error(j.error || (/Failed to send|fetch/i.test(error.message) ? 'UPS shipping is not set up yet, or you are offline.' : error.message));
+        err.code = j.code || ''; throw err;
+      }
+      return data;
+    };
+    const fail = error => { const e = new Error(/function|schema cache|relation/i.test(error.message) ? 'UPS needs a database update. Run the latest UPS migration in Supabase.' : error.message); e.code = error.code || ''; return e; };
+    return {
+      async status(){
+        const {data, error} = await sb.rpc('ups_status', {cid:S.company.id});
+        if (error) throw fail(error);
+        const r = data && data[0] || {};
+        return {hasKeys:!!r.has_keys, hasAccount:!!r.has_account, accountHint:r.account_hint || '', testMode:!!r.test_mode,
+          ready:!!r.has_keys && !!r.has_account, updatedAt:r.updated_at || null};
+      },
+      // Blank fields keep what was saved before; the keys are checked with UPS before they are kept.
+      saveKeys: k => call({action:'save_keys', client_id:k.clientId || '', client_secret:k.clientSecret || '',
+        account_number:k.accountNumber || '', test_mode:!!k.testMode}),
+      // [{code, name, total, days, eta}], cheapest first.
+      async rates({from, to, pkg}){ const r = await call({action:'rates', from, to, pkg}); return r.rates || []; },
+      // Buys a label on the company's UPS account: {id, tracking, shipment_id, service, service_name, cost, format, label (base64), test_mode}.
+      buy: ({invoiceKey, invoiceNo, from, to, pkg, service}) =>
+        call({action:'buy', invoice_key:invoiceKey || '', invoice_no:invoiceNo || '', from, to, pkg, service}),
+      // One saved label with its image, to print again.
+      async label(id){
+        const {data, error} = await sb.from('ups_labels').select('id, tracking, label_format, label').eq('company_id', S.company.id).eq('id', id).maybeSingle();
+        if (error) throw fail(error);
+        return data ? {id:data.id, tracking:data.tracking, format:data.label_format, label:data.label} : null;
+      },
+      // An invoice's labels (without the images), newest first.
+      async labels(invoiceKey){
+        const {data, error} = await sb.from('ups_labels').select('id, invoice_key, tracking, shipment_id, service, cost, label_format, ship_to, package, test_mode, voided_at, created_at')
+          .eq('company_id', S.company.id).eq('invoice_key', invoiceKey).order('created_at', {ascending:false});
+        if (error) throw fail(error);
+        return data;
+      },
+      void: id => call({action:'void', id}),
+      // {status, code, delivered, eta, delivered_at, activity:[{date, time, status, place}]}
+      track: tracking => call({action:'track', tracking}),
+      async disconnect(){ const {error} = await sb.rpc('ups_disconnect', {cid:S.company.id}); if (error) throw fail(error); }
+    };
+  },
   operator(){
     return {
       async status(){

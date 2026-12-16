@@ -112,6 +112,101 @@ async function mockStockX(req, res, url){
   return send(res, 404, {error:'not found'});
 }
 
+/* ---------- a stand-in UPS ---------- */
+// Tokens need client 'ups-client' / secret 'ups-secret' and x-merchant-id 'A1B2C3'. Rating (Shop) answers Ground,
+// 2nd Day Air and Next Day Air with negotiated rates; over 150 lb is refused like UPS does. Ship returns tracking
+// 1ZA1B2C3<service><8 digits> with a small real GIF label; void works; tracking says in transit (eta tomorrow)
+// until POST /mock-ups/set-track {tracking, code:'M'|'I'|'O'|'D'|'X'}. Numbers not starting 1Z are not found.
+// GET /mock-ups/calls lists what was asked; POST /mock-ups/expire makes the access token stale.
+const UPS = {client:'ups-client', secret:'ups-secret', account:'A1B2C3', access:'', n:0, track:{}, calls:[]};
+const UPS_RATES = {'03':12.34, '02':24.50, '01':48.10, '12':18.20, '13':41.00, '14':88.00, '59':29.90, '93':10.75};
+// A small landscape label: an uncompressed 2-colour GIF (a clear code every 2 pixels keeps codes at 3 bits).
+function mockLabelGif(seed){
+  const W = 240, H = 160, px = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
+    const border = x < 3 || y < 3 || x >= W - 3 || y >= H - 3, line = y === 52 || y === 53;
+    const bars = y > 90 && y < 140 && x > 20 && x < 220 && ((x * 7 + seed * 13) % 11 < 4 || x % 9 === 0);
+    const text = y > 15 && y < 45 && x > 20 && x < 150 && (y % 8 < 4) && ((x + seed) % 6 < 4);
+    px.push(border || line || bars || text ? 1 : 0);
+  }
+  const codes = []; for (let i = 0; i < px.length; i += 2){ codes.push(4, px[i]); if (i + 1 < px.length) codes.push(px[i + 1]); } codes.push(5);
+  const bytes = []; let acc = 0, bits = 0;
+  for (const c of codes){ acc |= c << bits; bits += 3; while (bits >= 8){ bytes.push(acc & 255); acc >>= 8; bits -= 8; } }
+  if (bits) bytes.push(acc & 255);
+  const data = [];
+  for (let i = 0; i < bytes.length; i += 255){ const part = bytes.slice(i, i + 255); data.push(part.length, ...part); }
+  return Buffer.from([...Buffer.from('GIF89a'), W & 255, W >> 8, H & 255, H >> 8, 0x80, 0, 0, 255, 255, 255, 0, 0, 0,
+    0x2c, 0, 0, 0, 0, W & 255, W >> 8, H & 255, H >> 8, 0, 2, ...data, 0, 0x3b]).toString('base64');
+}
+async function mockUps(req, res, url){
+  const p = url.pathname.replace('/mock-ups', '');
+  const bad = (code, message, status = 400) => send(res, status, {response:{errors:[{code, message}]}});
+  if (p === '/calls') return send(res, 200, UPS.calls);
+  if (p === '/expire'){ UPS.access = 'stale'; return send(res, 200, {ok:true}); }
+  if (p === '/set-track'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); UPS.track[String(b.tracking || '').toUpperCase()] = String(b.code || 'I').toUpperCase(); return send(res, 200, {ok:true}); }
+  if (p === '/security/v1/oauth/token'){
+    const f = Object.fromEntries(new URLSearchParams((await readBody(req)).toString()));
+    const basic = Buffer.from((req.headers.authorization || '').replace(/^Basic /i, ''), 'base64').toString();
+    UPS.calls.push({token:f.grant_type, merchant:req.headers['x-merchant-id'] || ''});
+    if (basic !== UPS.client + ':' + UPS.secret) return bad('10401', 'ClientId is Invalid', 401);
+    if (f.grant_type !== 'client_credentials') return bad('10400', 'Invalid grant_type');
+    if (req.headers['x-merchant-id'] !== UPS.account) return bad('10401', 'Invalid merchant id', 401);
+    UPS.access = 'ups-access-' + Date.now() + '-' + (++UPS.n);
+    return send(res, 200, {token_type:'Bearer', issued_at:String(Date.now()), client_id:UPS.client, access_token:UPS.access, expires_in:'14399', status:'approved'});
+  }
+  if (!p.startsWith('/api/')) return send(res, 404, {error:'not found'});
+  const body = req.method === 'POST' ? JSON.parse((await readBody(req)).toString() || '{}') : null;
+  UPS.calls.push({api:req.method + ' ' + p + url.search, transId:req.headers.transid || '', src:req.headers.transactionsrc || '', body});
+  if (req.headers.authorization !== 'Bearer ' + UPS.access || UPS.access === 'stale') return bad('250002', 'Invalid Authentication Information.', 401);
+  const weightOf = pk => Number(pk && pk.PackageWeight && pk.PackageWeight.Weight) || 0;
+  const charge = v => ({CurrencyCode:'USD', MonetaryValue:v.toFixed(2)});
+  if (p === '/api/rating/v2409/Shop'){
+    const s = body && body.RateRequest && body.RateRequest.Shipment || {};
+    const pk = [].concat(s.Package || [])[0];
+    if (!s.Shipper || !s.ShipTo || !pk) return bad('111100', 'Missing or invalid shipment details.');
+    if (weightOf(pk) > 150) return bad('111035', 'The maximum per package weight is 150 lbs.');
+    const days = {'03':'', '02':'2', '01':'1'};
+    return send(res, 200, {RateResponse:{Response:{ResponseStatus:{Code:'1', Description:'Success'}}, RatedShipment:Object.keys(days).map(c => ({
+      Service:{Code:c, Description:''}, BillingWeight:{UnitOfMeasurement:{Code:'LBS'}, Weight:String(Math.ceil(weightOf(pk)))},
+      TotalCharges:charge(UPS_RATES[c] * 1.25), NegotiatedRateCharges:{TotalCharge:charge(UPS_RATES[c])},
+      GuaranteedDelivery:days[c] ? {BusinessDaysInTransit:days[c]} : undefined}))}});
+  }
+  if (p === '/api/shipments/v2409/ship'){
+    const s = body && body.ShipmentRequest && body.ShipmentRequest.Shipment || {};
+    const pk = [].concat(s.Package || [])[0], code = s.Service && s.Service.Code;
+    if (!s.Shipper || s.Shipper.ShipperNumber !== UPS.account) return bad('120100', 'Missing or invalid shipper number');
+    if (!s.ShipTo || !pk || !UPS_RATES[code]) return bad('120100', 'Missing or invalid shipment details.');
+    if (weightOf(pk) > 150) return bad('120601', 'The maximum per package weight is 150 lbs.');
+    const tracking = '1Z' + UPS.account + code + String(10000000 + (++UPS.n)).slice(-8);
+    UPS.track[tracking] = 'I';
+    return send(res, 200, {ShipmentResponse:{Response:{ResponseStatus:{Code:'1', Description:'Success'}}, ShipmentResults:{
+      ShipmentCharges:{TotalCharges:charge(UPS_RATES[code] * 1.25)}, NegotiatedRateCharges:{TotalCharge:charge(UPS_RATES[code])},
+      ShipmentIdentificationNumber:tracking,
+      PackageResults:[{TrackingNumber:tracking, ShippingLabel:{ImageFormat:{Code:'GIF', Description:'GIF'}, GraphicImage:mockLabelGif(UPS.n)}}]}}});
+  }
+  if (p.startsWith('/api/shipments/v2409/void/cancel/') && req.method === 'DELETE'){
+    const id = decodeURIComponent(p.split('/').pop());
+    if (!(id in UPS.track)) return bad('190117', 'Invalid Shipment Identification Number');
+    UPS.track[id] = 'VOID';
+    return send(res, 200, {VoidShipmentResponse:{Response:{ResponseStatus:{Code:'1', Description:'Success'}}, SummaryResult:{Status:{Code:'1', Description:'Voided'}}}});
+  }
+  if (p.startsWith('/api/track/v1/details/')){
+    const n = decodeURIComponent(p.split('/').pop()).toUpperCase();
+    if (!/^1Z/.test(n) || UPS.track[n] === 'VOID') return send(res, 404, {response:{errors:[{code:'TW0001', message:'Tracking Information Not Found'}]}});
+    if (!(n in UPS.track)) UPS.track[n] = 'I';
+    const code = UPS.track[n], d = off => new Date(Date.now() + off * 864e5).toISOString().slice(0, 10).replace(/-/g, '');
+    const desc = {M:'Shipper created a label, UPS has not received the package yet.', P:'Pickup Scan', I:'Departed from Facility', O:'Out For Delivery Today', D:'DELIVERED', X:'The address was incorrect. We are trying to find a new address.'}[code] || 'On the Way';
+    const type = code === 'O' ? 'I' : code;
+    const loc = (city, st) => ({address:{city, stateProvince:st, countryCode:'US', country:'US'}});
+    const activity = [{location:code === 'D' || code === 'O' ? loc('Hackettstown', 'NJ') : loc('Parsippany', 'NJ'), status:{type, description:desc, code:'XX'}, date:d(0), time:'101500'}];
+    if (code !== 'M') activity.push({location:loc('Secaucus', 'NJ'), status:{type:'M', description:'Shipper created a label, UPS has not received the package yet.', code:'MP'}, date:d(-1), time:'163000'});
+    return send(res, 200, {trackResponse:{shipment:[{inquiryNumber:n, package:[{trackingNumber:n,
+      deliveryDate:code === 'D' ? [{type:'DEL', date:d(0)}] : [{type:'SDD', date:d(1)}],
+      currentStatus:{type, description:desc, code:'XX'}, activity}]}]}});
+  }
+  return bad('404', 'Not found', 404);
+}
+
 /* ---------- http helpers ---------- */
 const CORS = {'access-control-allow-origin':'*', 'access-control-allow-headers':'*', 'access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-expose-headers':'*'};
 function send(res, code, body, headers){
@@ -288,7 +383,8 @@ async function edgeFunction(name){
     ANTHROPIC_API_KEY:'test-key', ANTHROPIC_BASE_URL:'http://localhost:' + API_PORT + '/mock-anthropic', SUPABASE_SERVICE_ROLE_KEY:SERVICE_KEY,
     TIKTOK_APP_KEY:TT.key, TIKTOK_APP_SECRET:TT.secret, TIKTOK_AUTH_URL:'http://localhost:' + API_PORT + '/mock-tiktok/authorize?service_id=42',
     TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth',
-    STOCKX_API_BASE:'http://localhost:' + API_PORT + '/mock-stockx/api', STOCKX_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-stockx/auth'});
+    STOCKX_API_BASE:'http://localhost:' + API_PORT + '/mock-stockx/api', STOCKX_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-stockx/auth',
+    UPS_API_BASE:'http://localhost:' + API_PORT + '/mock-ups'});
   let handler = null;
   globalThis.Deno = {serve: h => { handler = h; }, env: {get: k => process.env[k]}};
   await import(file + '?t=' + Date.now());
@@ -463,6 +559,7 @@ const api = http.createServer(async (req, res) => {
       if (b.ship || b.deliver){ const o = TT.orders.find(x => x.id === (b.ship || b.deliver)); if (o){ o.status = b.ship ? 'IN_TRANSIT' : 'DELIVERED'; o.update_time = Math.floor(Date.now() / 1000); } return send(res, 200, {ok:!!o}); } TT.orders.push(mockOrder(5000 + TT.orders.length, Math.floor(Date.now() / 1000), b.name || 'Squishy Butter', b.price || 12)); return send(res, 200, {ok:true}); }
     if (url.pathname.startsWith('/mock-tiktok')) return await mockTikTok(req, res, url);
     if (url.pathname.startsWith('/mock-stockx')) return await mockStockX(req, res, url);
+    if (url.pathname.startsWith('/mock-ups')) return await mockUps(req, res, url);
     send(res, 404, {message:'not found'});
   } catch(e){ console.error(e); send(res, 500, {message:String(e.message || e)}); }
 });

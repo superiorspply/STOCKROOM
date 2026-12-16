@@ -720,7 +720,7 @@ function pdfLogo(doc,x,y,w){ try { doc.addImage(LOGO,'JPEG',x,y,w,w); return tru
 const state = {
   items:[], customers:[], sales:[], invoices:[], business:'',
   loaded:{items:false,customers:false,sales:false,invoices:false},
-  tab:'home', hperiod:'30', hrange:{key:'custom'}, hmetric:'revenue', q:'', cq:'', filter:'all', openCustomer:null, ctype:'all', csort:'name', cbracket:'all', oq:'', ofilter:'all', isAdmin:true, deadDays:60, stype:'all', ssize:'all', plQty:true, hideCost:(()=>{ try { return localStorage.getItem('ss_hidecost')==='1'; } catch(e){ return false; } })(), askTurns:[], sample:null, stockx:null, rrange:{key:'30'}, rview:'sales', ttview:'overview', srange:{key:'30'}, sview:'orders', sq:'', slimit:0, cat:'all', settings:{medium:500,large:2500}, settingsSaved:false, orderQty:{medium:1000,large:5000},
+  tab:'home', hperiod:'30', hrange:{key:'custom'}, hmetric:'revenue', q:'', cq:'', filter:'all', openCustomer:null, ctype:'all', csort:'name', cbracket:'all', oq:'', ofilter:'all', isAdmin:true, deadDays:60, stype:'all', ssize:'all', plQty:true, hideCost:(()=>{ try { return localStorage.getItem('ss_hidecost')==='1'; } catch(e){ return false; } })(), askTurns:[], sample:null, stockx:null, ups:null, upsSettings:{}, rrange:{key:'30'}, rview:'sales', ttview:'overview', srange:{key:'30'}, sview:'orders', sq:'', slimit:0, cat:'all', settings:{medium:500,large:2500}, settingsSaved:false, orderQty:{medium:1000,large:5000},
   db:null, dl:null, assets:null, status:'connecting', canWrite:true,
   homeWide:(()=>{ try { return localStorage.getItem('stockroom_home_wide')==='1'; } catch(e){ return false; } })()
 };
@@ -787,6 +787,8 @@ function subscribe(){
   if (state.isAdmin) state.db.collection('vendors').onSnapshot(snap=>{ state.vendors = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.vendors = []; });
   if (state.isAdmin) state.db.collection('purchases').onSnapshot(snap=>{ state.purchases = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.purchases = []; });
   if (state.isAdmin) refreshStockx();
+  refreshUps();
+  state.db.doc('settings/ups').onSnapshot(d=>{ state.upsSettings = d.exists ? (d.data()||{}) : {}; }, ()=>{});
   state.db.collection('employees').onSnapshot(snap=>{ state.employees = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.employees = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{ state.loaded.employees = true; });
   state.db.collection('shifts').onSnapshot(snap=>{ state.shifts = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.shifts = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{});
   if (state.isAdmin) state.db.collection('livelog').onSnapshot(snap=>{
@@ -1296,13 +1298,23 @@ function invoicesFor(cid){
 const invTotal = (key, sub) => round2(sub + num(invMeta(key).shipping));
 const longDate = iso => new Date(iso||Date.now()).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'});
 
+// Tracking on the invoice web page and packing slip: the number, the latest status and a Track package link.
+const trackHtml = d => d.track ? '<div style="margin-top:8px"><b>Tracking:</b> '+esc(d.track)+(d.trackStatus ? '<br><span style="font-weight:600;color:#0e0e11">'+esc(d.trackStatus)+'</span>' : '')+(d.trackUrl ? '<br><a href="'+esc(d.trackUrl)+'" target="_blank" rel="noopener" style="color:#e5192b;font-weight:700">Track package</a>' : '')+'</div>' : '';
+// The same for PDFs: lines of text, the link as {text, url} (drawn with textWithLink).
+const trackPdfLines = d => d.track ? ['Tracking: '+ascii(d.track)].concat(d.trackStatus ? [ascii(d.trackStatus)] : [], d.trackUrl ? [{text:'Track package', url:d.trackUrl}] : []) : [];
+function pdfLines(doc, lines, x, y0, step, color){
+  lines.forEach((t,n)=>{
+    if (typeof t==='string'){ doc.text(t, x, y0+n*step); return; }
+    const c = doc.getTextColor(); doc.setTextColor(color[0], color[1], color[2]); doc.textWithLink(t.text, x, y0+n*step, {url:t.url}); doc.setTextColor(c);
+  });
+}
 const payDue = d => !!d.payLink && round2((d.prev||[]).length ? d.owed : d.balance) > 0.004;
 const linkHost = u => { try { return new URL(u).hostname.replace(/^www\./,''); } catch(e){ return ''; } };
 function invoiceHtml(d){
   const L = Object.assign({title:'Invoice', to:'Billed to', each:'Price each', thanks:'Thank you for your business.', due:'Balance due'}, d.labels);
   const rows = d.lines.map(s=>`<tr><td><div class="n">${esc(lineName(s))}</div>${skuText(s) ? '<div class="k">'+esc(skuText(s))+'</div>' : ''}</td><td class="r">${esc(qtyText(s))}${qtySub(s) ? '<div class="k">'+esc(qtySub(s))+'</div>' : ''}</td><td class="r">${esc(money(eachPrice(s)))}${casesOf(s) ? '<div class="k">per case</div>' : ''}</td><td class="r b">${esc(money(s.total))}</td></tr>`).join('');
   const biz = String(state.business||'').split('\n').map(x=>x.trim()).filter(Boolean).map(esc).join('<br>');
-  const bill = [d.handle, d.phone, d.email].filter(Boolean).map(esc).join('<br>') + (d.address ? '<br>'+esc(d.address).replace(/\n/g,'<br>') : '') + (d.track ? '<br><b>Tracking:</b> '+esc(d.track) : '');
+  const bill = [d.handle, d.phone, d.email].filter(Boolean).map(esc).join('<br>') + (d.address ? '<br>'+esc(d.address).replace(/\n/g,'<br>') : '') + trackHtml(d);
   const css = `*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{margin:0;background:#ececef;font-family:'Inter','Segoe UI',Helvetica,Arial,sans-serif;color:#0e0e11}
 .pg{max-width:820px;margin:0 auto;background:#fff;min-height:100vh}
@@ -1360,8 +1372,8 @@ function makeInvoicePdf(d){
   ink(MUTE); font('bold',9); doc.text(L.to, M, y);
   ink(INK); font('bold',16); doc.text(ascii(d.name), M, y+20);
   ink(BODY); font('normal',10);
-  const bill = [d.handle, d.phone, d.email].filter(Boolean).map(ascii).concat(d.address ? doc.splitTextToSize(ascii(d.address), 250) : []).concat(d.track ? ['Tracking: '+ascii(d.track)] : []);
-  bill.forEach((t,n)=>doc.text(t, M, y+37+n*13));
+  const bill = [d.handle, d.phone, d.email].filter(Boolean).map(ascii).concat(d.address ? doc.splitTextToSize(ascii(d.address), 250) : []).concat(trackPdfLines(d));
+  pdfLines(doc, bill, M, y+37, 13, RED);
   const pillW = 76; fill(d.status==='paid' ? [23,114,74] : d.status==='partial' ? [180,95,6] : RED); doc.roundedRect(W-M-pillW, y-12, pillW, 24, 12, 12, 'F');
   ink(WHITE); font('bold',10); doc.text(STATUS_LABEL[d.status], W-M-pillW/2, y+4, {align:'center'});
   const hasPrev = (d.prev||[]).length > 0;
@@ -1465,7 +1477,7 @@ function openInvoice(key){
   const collect = ()=>{
     const sh = round2(num(ship.value)); const a = addrs[int(addrSel.value)] || null; const info = payInfo(key, round2(sub+sh));
     const prev = prevOf(key);
-    return {key, no:invNumber(key), date:first.at, name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, total:round2(sub+sh), paid:info.paid, status:info.status, paidAmt:info.paidAmt, balance:info.balance, payments:paymentsOf(key), note:noteIn.value.trim(), track:trackText(invMeta(key)), payLink:payLinkOf(key),
+    return {key, no:invNumber(key), date:first.at, name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, total:round2(sub+sh), paid:info.paid, status:info.status, paidAmt:info.paidAmt, balance:info.balance, payments:paymentsOf(key), note:noteIn.value.trim(), ...trackInfo(invMeta(key)), payLink:payLinkOf(key),
       prev, owed:round2(info.balance+prev.reduce((x,v)=>x+v.balance,0))};
   };
   const payBox = h('div',{class:'paybox'});
@@ -1520,6 +1532,15 @@ function openInvoice(key){
     catch(e){ if (!e || e.code!=='declined') toast('Could not save the file.'); }
   });
   const shipBtn = h('button',{class:'btn',type:'button',onclick:()=>openShip(key)},'Shipping and tracking');
+  const upsBtn = canUps() ? h('button',{class:'btn',type:'button',onclick:()=>openUpsLabel(key)}, meta.upsLabelId ? 'UPS label' : 'Buy UPS label') : null;
+  // The parcel's latest status, checked again (at most hourly) when the invoice is opened.
+  const trackBox = h('div',{});
+  const drawTrack = ()=>{ const t = trackInfo(invMeta(key));
+    trackBox.replaceChildren(...(t.track ? [h('div',{class:'paybox',style:'margin:12px 0 0'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Tracking'),
+      h('div',{}, t.track), t.trackStatus ? h('div',{style:'font-weight:600;margin-top:2px'}, t.trackStatus) : null,
+      h('div',{class:'foot',style:'margin-top:8px'}, t.trackUrl ? h('a',{class:'btn',href:t.trackUrl,target:'_blank',rel:'noopener',style:'text-align:center;text-decoration:none'},'Track package') : null,
+        h('button',{class:'btn',type:'button',onclick:()=>openTrackText(key)},'Text tracking')))] : [])); };
+  drawTrack(); refreshTracking([key]).then(n=>{ if (n) drawTrack(); });
   const packBtn = h('button',{class:'btn',type:'button',onclick:()=>savePackingSlip(baseInvoice(key))},'Save packing slip');
   const saveBtn = h('button',{class:'btn',type:'button',onclick:async()=>{ const ok = await write(()=>saveInvoiceMeta(key,{shipping:collect().shipping, note:noteIn.value.trim(), addrIdx:int(addrSel.value)})); if (ok) toast('Invoice saved'); }},'Save details');
   const bizIn = h('textarea',{placeholder:'Business name, address, phone, email (one per line)'}); bizIn.value = state.business||'';
@@ -1543,10 +1564,10 @@ function openInvoice(key){
     h('div',{style:'height:12px'}),
     h('div',{class:'grid2'}, field('Shipping ($)', ship), field('Note on invoice', noteIn)),
     field('Invoice date', dateIn, 'Sales and profit count on this day. Changing it moves every line of this invoice.'),
-    payBox,
+    payBox, trackBox,
     h('details',{class:'sizes'}, h('summary',{},'Your business details on invoices'), h('div',{style:'margin-top:8px'}, field('Shown at the top of every invoice', bizIn), bizBtn,
       state.isAdmin ? h('div',{style:'margin-top:12px'}, field('Default payment link', defLinkIn, 'Used on every unpaid invoice that has no link of its own, for example your Square, PayPal.me or Cash App link.'), defLinkBtn) : null)),
-    h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, pdfBtn, state.canWrite ? h('button',{class:'btn',type:'button',onclick:()=>openInvoiceEdit(key)},'Edit items') : null, htmlBtn, shipBtn, packBtn, saveBtn))), {noFocus:true});
+    h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, pdfBtn, state.canWrite ? h('button',{class:'btn',type:'button',onclick:()=>openInvoiceEdit(key)},'Edit items') : null, htmlBtn, shipBtn, upsBtn, packBtn, saveBtn))), {noFocus:true});
 }
 
 /* ---------- edit an invoice's items ---------- */
@@ -1690,6 +1711,8 @@ const prevOf = key => carryOf(key).map(v=>({key:v.key, no:v.no, at:v.first.at, b
 const statusBadge = (st, extra) => h('span',{class:'badge '+(st==='paid'?'b-in':st==='partial'?'b-q':'b-bad')}, STATUS_LABEL[st]+(extra||''));
 function shipOf(key){ const m = invMeta(key); return m.shipStatus || (key.startsWith('S-') ? 'shipped' : 'to_pack'); }
 function trackText(m){ return (m && m.shipStatus==='shipped' && m.tracking) ? ((m.carrier ? m.carrier+' ' : '')+m.tracking) : ''; }
+// What the customer sees about their parcel: the tracking number, a Track package link and the latest status (UPS labels bought here).
+function trackInfo(m){ const t = trackText(m); return {track:t, trackUrl:t ? trackUrl(m.carrier, m.tracking) : '', trackStatus:t ? String(m.trackStatus||'') : ''}; }
 function trackUrl(carrier, n){
   const t = encodeURIComponent(n);
   return carrier==='USPS' ? 'https://tools.usps.com/go/TrackConfirmAction?tLabels='+t
@@ -1720,7 +1743,7 @@ function baseInvoice(key){
   const a = addrs[Math.min(int(m.addrIdx), Math.max(0, addrs.length-1))] || null;
   const sub = round2(lines.reduce((x,s)=>x+(s.total||0),0)); const sh = round2(num(m.shipping));
   const info = payInfo(key, round2(sub+sh)), prev = prevOf(key);
-  return {key, no:invNumber(key), date:first.at||'', name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, total:round2(sub+sh), ...info, payments:paymentsOf(key), note:m.note||'', track:trackText(m), payLink:payLinkOf(key),
+  return {key, no:invNumber(key), date:first.at||'', name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, total:round2(sub+sh), ...info, payments:paymentsOf(key), note:m.note||'', ...trackInfo(m), payLink:payLinkOf(key),
     prev, owed:round2(info.balance+prev.reduce((x,v)=>x+v.balance,0))};
 }
 function allInvoices(){
@@ -1734,7 +1757,7 @@ function allInvoices(){
   }
   return [...map.values()].map(e=>{ const m = invMeta(e.key);
     const tot = round2(e.sub+num(m.shipping));
-    return Object.assign(e, payInfo(e.key, tot), {payments:paymentsOf(e.key), customerId:e.first.customerId, customerName:e.first.customerName, total:tot, ship:shipOf(e.key), tracking:m.tracking||'', carrier:m.carrier||''}); })
+    return Object.assign(e, payInfo(e.key, tot), {payments:paymentsOf(e.key), customerId:e.first.customerId, customerName:e.first.customerName, total:tot, ship:shipOf(e.key), tracking:m.tracking||'', carrier:m.carrier||'', trackStatus:m.shipStatus==='shipped' && m.tracking ? (m.trackStatus||'') : '', delivered:!!(m.delivered && m.shipStatus==='shipped')}); })
     .sort((a,b)=>b.at.localeCompare(a.at));
 }
 
@@ -1746,7 +1769,11 @@ function openShip(key, preset){
   const btn = h('button',{class:'btn primary',type:'submit'},'Save shipping');
   const form = h('form',{novalidate:true},
     h('p',{style:'margin:0 0 12px'}, h('span',{class:'sku'}, inv.no), ' ', inv.name),
+    canUps() ? h('div',{class:'paybox',style:'margin:0 0 12px'}, h('div',{style:'font-weight:600'}, m.upsLabelId ? 'UPS label bought' : 'Ship with UPS'),
+      h('p',{class:'hint',style:'margin:4px 0 8px'}, m.upsLabelId ? (m.labelService||'UPS')+' · '+m.tracking+(m.trackStatus ? ' · '+m.trackStatus : '') : 'Buy the label here: the tracking number is filled in and the order is marked shipped.'),
+      h('button',{class:'btn primary',type:'button',onclick:()=>openUpsLabel(key)}, m.upsLabelId ? 'UPS label' : 'Buy UPS label')) : null,
     field('Status', st), field('Carrier', car), field('Tracking number', trk, 'Shows on the invoice once the status is Shipped.'),
+    m.shipStatus==='shipped' && m.tracking ? h('button',{class:'btn',type:'button',style:'width:100%;margin-bottom:10px',onclick:()=>openTrackText(key)},'Text tracking') : null,
     h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:closeSheet},'Cancel'), btn));
   form.addEventListener('submit', async e=>{
     e.preventDefault(); btn.disabled = true;
@@ -1757,6 +1784,337 @@ function openShip(key, preset){
     if (ok){ closeSheet(); toast(inv.no+': '+shipLabel(st.value)); } else btn.disabled = false;
   });
   openSheet('Shipping', form);
+}
+
+/* ---------- UPS labels and tracking ---------- */
+// Everything goes through the ups runtime in js/backend.js to the edge function supabase/functions/ups; the keys
+// stay on the server. settings/ups holds the ship-from address, the default package and the default service.
+const UPS_SERVICES = [['03','UPS Ground'],['93','UPS Ground Saver'],['12','UPS 3 Day Select'],['02','UPS 2nd Day Air'],['59','UPS 2nd Day Air A.M.'],['13','UPS Next Day Air Saver'],['01','UPS Next Day Air'],['14','UPS Next Day Air Early']];
+const upsName = c => (UPS_SERVICES.find(x=>x[0]===c) || [c, 'UPS'])[1];
+function refreshUps(){
+  return window.claude.use('ups').then(u=>u.status()).then(st=>{ state.ups = st; return st; }).catch(()=>{ state.ups = null; return null; });
+}
+const upsReady = () => !!(state.ups && state.ups.ready);
+const canUps = () => state.canWrite && upsReady();
+function upsMsg(e){
+  const c = e && e.code;
+  return c==='not_setup' ? 'UPS is not set up yet. Open Backup and export → UPS shipping settings.' : (e && e.message) || 'Could not reach UPS right now.';
+}
+// A free-text address ("9 Main St\nHackettstown, NJ 07840", or "9 Main St, Hackettstown, NJ 07840" on one line)
+// split into the parts UPS needs. The last line with "City, ST 12345" ends it; lines before it are the street.
+const US_CITY = /^(.*?)[,\s]+([A-Za-z]{2})\.?[,\s]+(\d{5})(?:-?\d{4})?(?:[,\s]+(?:usa|us|united states(?: of america)?))?\.?$/i;
+function parseAddress(text){
+  const a = {name:'', company:'', phone:'', line1:'', line2:'', city:'', state:'', zip:'', country:'US'};
+  let L = String(text||'').split(/\n/).map(x=>x.trim()).filter(Boolean);
+  const ph = L.find(x=>/^[\s()+\d.-]{10,}$/.test(x) && x.replace(/\D/g,'').length>=10); if (ph) a.phone = ph;
+  L = L.filter(x=>x!==ph && !/@/.test(x) && !/^(usa|us|united states( of america)?)$/i.test(x));
+  let at = -1; for (let n=L.length-1; n>=0; n--) if (US_CITY.test(L[n])){ at = n; break; }
+  if (at>=0){
+    const m = US_CITY.exec(L[at]); a.state = m[2].toUpperCase(); a.zip = m[3];
+    const head = m[1].split(',').map(x=>x.trim()).filter(Boolean);
+    a.city = head.pop() || '';
+    L = L.slice(0, at).concat(head);
+  }
+  // A first line with no number in it, followed by one that starts with a number, is a name or company.
+  if (L.length>=2 && !/\d/.test(L[0]) && /^\d/.test(L[1])) a.company = L.shift();
+  a.line1 = L[0] || ''; a.line2 = L.slice(1).join(', ');
+  return a;
+}
+function upsAddrFields(a){
+  a = a || {};
+  const mk = (v, ph, extra) => h('input', Object.assign({type:'text', value:v||'', placeholder:ph||'', autocomplete:'off'}, extra||{}));
+  const f = {name:mk(a.name), company:mk(a.company,'Optional'), phone:mk(a.phone,'',{type:'tel',inputmode:'tel'}), line1:mk(a.line1,'Street address'), line2:mk(a.line2,'Optional'),
+    city:mk(a.city), state:mk(a.state,'NJ',{maxlength:'2',autocapitalize:'characters'}), zip:mk(a.zip,'07840',{inputmode:'numeric',maxlength:'10'})};
+  const res = h('input',{type:'checkbox',checked:!!a.residential}); let email = a.email || '';
+  const el = h('div',{},
+    h('div',{class:'grid2'}, field('Name', f.name), field('Company', f.company)),
+    field('Phone', f.phone), field('Street', f.line1), field('Apt or suite', f.line2),
+    h('div',{class:'grid2'}, field('City', f.city), h('div',{class:'grid2'}, field('State', f.state), field('ZIP', f.zip))),
+    h('label',{class:'chk'}, res, h('span',{},'Residential address')));
+  return {el, res,
+    set(b){ for (const k of Object.keys(f)) if (b[k]!==undefined) f[k].value = b[k] || ''; if (b.residential!==undefined) res.checked = !!b.residential; if (b.email!==undefined) email = b.email || ''; },
+    get(){ const o = {}; for (const k of Object.keys(f)) o[k] = f[k].value.trim(); o.state = o.state.toUpperCase(); o.country = 'US'; o.residential = res.checked; o.email = email; return o; }};
+}
+function upsAddrProblem(a, who){
+  if (!a.line1) return 'Add the '+who+' street address.';
+  if (!a.city) return 'Add the '+who+' city.';
+  if (!/^[A-Z]{2}$/.test(a.state)) return 'Use the two-letter state for the '+who+' address (for example NJ).';
+  if (!/^\d{5}(-?\d{4})?$/.test(a.zip)) return 'Add a 5-digit ZIP for the '+who+' address.';
+  return '';
+}
+function upsPkgFields(p){
+  p = p || {};
+  const mk = (v, l) => h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:v ? String(v) : '',placeholder:l==='w' ? '1' : 'Optional'});
+  const f = {weight:mk(p.weight,'w'), length:mk(p.length), width:mk(p.width), height:mk(p.height)};
+  return {el:h('div',{}, h('div',{class:'grid2'}, field('Weight (lb)', f.weight), field('Length (in)', f.length)), h('div',{class:'grid2'}, field('Width (in)', f.width), field('Height (in)', f.height))),
+    get(){ const o = {weight:round2(num(f.weight.value))}; for (const k of ['length','width','height']) if (num(f[k].value)>0) o[k] = round2(num(f[k].value)); return o; }};
+}
+const upsFrom = () => { const f = state.upsSettings && state.upsSettings.from; return f && f.line1 ? f : null; };
+
+function openUpsSettings(back){
+  const done = ()=>{ if (back) back(); else closeSheet(); };
+  const inp = ph => h('input',{type:'password',value:'',placeholder:ph,autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
+  const cid = inp('Client ID'), sec = inp('Client Secret'), acct = inp('UPS account number');
+  const test = h('input',{type:'checkbox'});
+  const msg = h('p',{class:'hint',style:'margin:8px 0 0'});
+  const stat = h('div',{class:'paybox',style:'margin:0 0 12px'},'Checking…');
+  const save = h('button',{class:'btn primary',type:'button'},'Save keys');
+  const off = h('button',{class:'linkdanger',type:'button',hidden:true},'Disconnect');
+  let cur = {}, first = true;
+  const show = st=>{
+    cur = st = st || {};
+    stat.replaceChildren(
+      h('div',{style:'font-weight:600'}, st.ready ? 'UPS is ready' : st.hasKeys ? 'Keys saved. Add your UPS account number' : 'Not set up yet'),
+      h('div',{class:'hint',style:'margin-top:4px'}, 'Client ID & Secret: '+(st.hasKeys ? 'saved' : 'missing')+' · UPS account: '+(st.hasAccount ? (st.accountHint ? 'saved ('+st.accountHint+')' : 'saved') : 'missing')),
+      st.hasKeys && st.testMode ? h('div',{class:'hint',style:'margin-top:6px'}, h('span',{class:'badge b-q'},'Test mode'), ' Labels come from UPS\'s test system and are not real.') : null);
+    if (first && st.hasKeys){ test.checked = !!st.testMode; first = false; }
+    off.hidden = !st.hasKeys;
+    cid.placeholder = 'Client ID'+(st.hasKeys ? ' (saved; leave blank to keep)' : '');
+    sec.placeholder = 'Client Secret'+(st.hasKeys ? ' (saved; leave blank to keep)' : '');
+    acct.placeholder = 'UPS account number'+(st.hasAccount ? ' (saved; leave blank to keep)' : '');
+  };
+  refreshUps().then(show);
+  save.addEventListener('click', async ()=>{
+    if (!cur.hasKeys && !(cid.value.trim() && sec.value.trim())){ msg.textContent = 'Paste the Client ID and Client Secret first.'; return; }
+    save.disabled = true; msg.textContent = 'Checking the keys with UPS…';
+    try {
+      await (await window.claude.use('ups')).saveKeys({clientId:cid.value.trim(), clientSecret:sec.value.trim(), accountNumber:acct.value.trim(), testMode:test.checked});
+      cid.value = sec.value = acct.value = ''; msg.textContent = 'Saved. UPS accepted the keys.'; toast('UPS keys saved');
+      show(await refreshUps());
+    } catch(e){ msg.textContent = upsMsg(e); }
+    save.disabled = false;
+  });
+  off.addEventListener('click', async ()=>{
+    off.disabled = true;
+    try { await (await window.claude.use('ups')).disconnect(); toast('UPS disconnected'); first = true; show(await refreshUps()); msg.textContent = 'The keys were removed.'; } catch(e){ msg.textContent = upsMsg(e); }
+    off.disabled = false;
+  });
+  // Ship-from address, default package and service (settings/ups).
+  const cfg = state.upsSettings || {};
+  const from = upsAddrFields(cfg.from || Object.assign(parseAddress(state.business), {name:BRAND()}));
+  const pkg = upsPkgFields(cfg.pkg || {weight:1});
+  const svc = h('select',{}, UPS_SERVICES.map(([c,l])=>h('option',{value:c},l))); svc.value = cfg.service || '03';
+  const fmsg = h('p',{class:'err'});
+  const fsave = h('button',{class:'btn',type:'button'},'Save ship-from');
+  fsave.addEventListener('click', async ()=>{
+    const a = from.get(), p = pkg.get(); fmsg.textContent = '';
+    const bad = upsAddrProblem(a, 'ship-from'); if (bad){ fmsg.textContent = bad; return; }
+    if (!a.name && !a.company){ fmsg.textContent = 'Add a name or company for the ship-from address.'; return; }
+    if (!(p.weight>0)){ fmsg.textContent = 'Add a default package weight.'; return; }
+    fsave.disabled = true;
+    const doc = {from:a, pkg:p, service:svc.value, updatedAt:nowIso()};
+    if (await write(()=>state.db.doc('settings/ups').set(doc))){ state.upsSettings = doc; toast('Ship-from saved'); }
+    fsave.disabled = false;
+  });
+  openSheet('UPS shipping settings', h('div',{},
+    h('p',{class:'hint',style:'margin:0 0 10px'},'Buy UPS labels from an invoice: Stockroom gets the rates, buys the label on your UPS account, fills in the tracking number and keeps the status up to date for your customer.'),
+    stat,
+    field('Client ID', cid), field('Client Secret', sec), field('UPS account number', acct, 'The 6-character shipper number labels are billed to.'),
+    h('label',{class:'chk'}, test, h('span',{},'Use UPS\'s test system (labels are not real)')),
+    h('p',{class:'hint'},'Where to get the keys: sign in at developer.ups.com with your UPS account, create an app with the Authorization (OAuth), Rating, Shipping and Tracking APIs, linked to your UPS account number, and copy its Client ID and Client Secret here. Leave a box blank to keep what is saved.'),
+    h('p',{class:'hint'},'Keys are kept on the server and can\'t be read back, even by you.'),
+    msg,
+    h('div',{class:'foot'}, off, save),
+    h('div',{class:'hh'},'Ship from'), from.el,
+    h('div',{class:'hh'},'Default package'), pkg.el, field('Default service', svc),
+    fmsg,
+    h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:done},'Close'), fsave)), {noFocus:true});
+}
+
+// Labels just bought (or fetched once) stay here, so Download works straight away.
+const upsLabelCache = {};
+async function upsLabelPdf(b64, format){
+  const J = window.jspdf && window.jspdf.jsPDF; if (!J) throw new Error('nolib');
+  const img = await new Promise((res,rej)=>{ const i = new Image(); i.onload = ()=>res(i); i.onerror = rej; i.src = 'data:image/'+String(format||'gif').toLowerCase()+';base64,'+b64; });
+  // UPS sends the 4x6 label lying on its side; stand it up so it prints portrait.
+  const land = img.width > img.height;
+  const c = document.createElement('canvas'); c.width = land ? img.height : img.width; c.height = land ? img.width : img.height;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
+  if (land){ g.translate(c.width, 0); g.rotate(Math.PI/2); }
+  g.drawImage(img, 0, 0);
+  const doc = new J({unit:'in', format:[4,6], orientation:'portrait'});
+  const r = Math.min(4/c.width, 6/c.height), w = c.width*r, hh = c.height*r;
+  doc.addImage(c.toDataURL('image/png'), 'PNG', (4-w)/2, (6-hh)/2, w, hh);
+  return doc.output('blob');
+}
+async function downloadUpsLabel(id, tracking){
+  if (!state.dl){ toast('Saving files is not available in this view.'); return; }
+  try {
+    let L = upsLabelCache[id];
+    if (!L){ L = await (await window.claude.use('ups')).label(id); if (!L) throw new Error('That label could not be found.'); upsLabelCache[id] = L; }
+    await state.dl.save({filename:'UPS-label-'+(L.tracking||tracking)+'.pdf', data:await upsLabelPdf(L.label, L.format)});
+  } catch(e){ if (!(e && e.code==='declined')) toast(e && e.message==='nolib' ? 'Could not make the PDF here.' : upsMsg(e)); }
+}
+// Until the snapshot comes back, the sheet works from the change just saved.
+function localMeta(key, patch){ const m = state.invoices.find(x=>x.id===key); if (m) Object.assign(m, patch); else state.invoices.push(Object.assign({id:key}, patch)); }
+
+function openUpsLabel(key, another){
+  const m = invMeta(key);
+  if (m.upsLabelId && !another) return showUpsLabel(key);
+  const inv = baseInvoice(key); const cfg = state.upsSettings || {};
+  const first = invoiceSales(key)[0] || {};
+  const cust = first.customerId ? state.customers.find(c=>c.id===first.customerId) : null;
+  const addrs = cust ? addrList(cust) : [];
+  const toFor = a => { const p = parseAddress(a ? a.text : ''); p.name = inv.name; p.phone = p.phone || inv.phone || ''; p.email = inv.email || ''; return p; };
+  const pickA = addrs[Math.min(int(m.addrIdx), Math.max(0, addrs.length-1))] || null;
+  const start = toFor(pickA); start.residential = !start.company;
+  const to = upsAddrFields(start);
+  const addrSel = addrs.length>1 ? h('select',{}, addrs.map((a,n)=>h('option',{value:String(n)}, (a.label ? a.label+': ' : '')+a.text.replace(/\s*\n\s*/g,', ')))) : null;
+  if (addrSel){ addrSel.value = String(addrs.indexOf(pickA)); addrSel.addEventListener('change', ()=>{ const a = toFor(addrs[int(addrSel.value)]); a.residential = !a.company; to.set(a); clearRates(); }); }
+  const pkg = upsPkgFields(cfg.pkg || {weight:1});
+  const ratesBox = h('div',{}); const err = h('p',{class:'err'});
+  const charge = h('input',{type:'checkbox'});
+  const getBtn = h('button',{class:'btn primary',type:'button'},'Get rates');
+  const buyBtn = h('button',{class:'btn primary',type:'button',hidden:true},'Buy label');
+  const confirmBox = h('div',{});
+  let rates = [], pick = null;
+  const testMode = !!(state.ups && state.ups.testMode);
+  function clearRates(){ rates = []; pick = null; ratesBox.replaceChildren(); buyBtn.hidden = true; confirmBox.replaceChildren(); getBtn.classList.add('primary'); }
+  const drawBuy = ()=>{ buyBtn.hidden = !pick; buyBtn.textContent = pick ? 'Buy label · '+money(pick.total) : 'Buy label'; confirmBox.replaceChildren(); };
+  const read = ()=>{
+    const from = upsFrom(); if (!from) return {bad:state.isAdmin ? 'Add your ship-from address in UPS shipping settings first.' : 'Ask the owner to add the ship-from address in UPS shipping settings.'};
+    const a = to.get(), p = pkg.get();
+    const bad = upsAddrProblem(a, 'ship-to') || (!a.name && !a.company ? 'Add a name for the ship-to address.' : '') || (!(p.weight>0) ? 'Add the package weight.' : '');
+    return bad ? {bad} : {from, to:a, pkg:p};
+  };
+  getBtn.addEventListener('click', async ()=>{
+    err.textContent = ''; const q = read(); if (q.bad){ err.textContent = q.bad; return; }
+    getBtn.disabled = true; getBtn.textContent = 'Getting rates…'; clearRates();
+    try {
+      rates = await (await window.claude.use('ups')).rates(q);
+      if (!rates.length) err.textContent = 'UPS has no services for this address.';
+      pick = rates.find(r=>r.code===(cfg.service||'03')) || rates[0] || null;
+      ratesBox.replaceChildren(h('div',{class:'hh',style:'margin:6px 0 4px'},'Pick a service'), ...rates.map(r=>{
+        const rb = h('input',{type:'radio',name:'upsrate',value:r.code,checked:pick===r});
+        rb.addEventListener('change', ()=>{ pick = r; drawBuy(); });
+        return h('label',{class:'chk upsrate',style:'align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:12px;margin:6px 0'}, rb,
+          h('span',{style:'flex:1'}, h('b',{}, r.name||upsName(r.code)), r.days ? h('span',{class:'hint',style:'display:block'}, r.days+' business day'+(String(r.days)==='1' ? '' : 's')) : null),
+          h('b',{}, money(r.total)));
+      }));
+      getBtn.classList.remove('primary'); drawBuy();
+    } catch(e){ err.textContent = upsMsg(e); }
+    getBtn.disabled = false; getBtn.textContent = 'Get rates again';
+  });
+  buyBtn.addEventListener('click', ()=>{
+    if (!pick) return;
+    const yes = h('button',{class:'btn primary',type:'button'},'Yes, buy it');
+    confirmBox.replaceChildren(h('div',{class:'paybox'},
+      h('div',{style:'font-weight:600'}, 'Buy '+(pick.name||upsName(pick.code))+' for '+money(pick.total)+'?'),
+      h('p',{class:'hint',style:'margin:4px 0 8px'}, testMode ? 'Test mode: UPS\'s test system makes a sample label and nothing is billed.' : 'UPS bills this to your account. You can void an unused label afterwards.'),
+      testMode ? h('span',{class:'badge b-q'},'Test mode') : null,
+      h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>confirmBox.replaceChildren()},'Not yet'), yes)));
+    yes.addEventListener('click', async ()=>{
+      err.textContent = ''; const q = read(); if (q.bad){ err.textContent = q.bad; return; }
+      yes.disabled = true; yes.textContent = 'Buying…';
+      try {
+        const r = await (await window.claude.use('ups')).buy({invoiceKey:key, invoiceNo:inv.no, from:q.from, to:q.to, pkg:q.pkg, service:pick.code});
+        upsLabelCache[r.id] = {id:r.id, tracking:r.tracking, format:r.format, label:r.label};
+        const now = nowIso(), cost = round2(num(r.cost));
+        const patch = {carrier:'UPS', tracking:r.tracking, shipStatus:'shipped', shippedAt:now, upsLabelId:r.id, labelCost:cost, labelService:r.service_name||upsName(r.service||pick.code),
+          labelTest:!!r.test_mode, labelCharged:charge.checked, trackStatus:'Label created', trackCode:'M', delivered:false, trackEta:'', trackedAt:''};
+        if (!m.packedAt) patch.packedAt = now;
+        if (charge.checked) patch.shipping = cost;
+        localMeta(key, patch);
+        await write(()=>saveInvoiceMeta(key, patch));
+        toast('UPS label bought · '+r.tracking);
+        showUpsLabel(key);
+      } catch(e){ err.textContent = upsMsg(e); yes.disabled = false; yes.textContent = 'Yes, buy it'; }
+    });
+  });
+  for (const el of to.el.querySelectorAll('input')) el.addEventListener('change', ()=>{ if (rates.length) clearRates(); });
+  for (const el of pkg.el.querySelectorAll('input')) el.addEventListener('change', ()=>{ if (rates.length) clearRates(); });
+  const from = upsFrom();
+  openSheet('UPS label', h('div',{},
+    h('p',{style:'margin:0 0 10px'}, h('span',{class:'sku'}, inv.no), ' ', inv.name, testMode ? h('span',{class:'badge b-q',style:'margin-left:8px'},'Test mode') : null),
+    from ? h('p',{class:'hint',style:'margin:0 0 10px'}, 'From: '+[from.company||from.name, from.line1, from.city+', '+from.state+' '+from.zip].filter(Boolean).join(', ')) :
+      h('div',{class:'paybox'}, h('p',{style:'margin:0 0 8px'},'Add your ship-from address before buying labels.'), state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openUpsLabel(key, another))},'UPS shipping settings') : null),
+    h('div',{class:'hh'},'Ship to'),
+    addrSel ? field('Customer address', addrSel) : null,
+    to.el,
+    h('div',{class:'hh'},'Package'), pkg.el,
+    h('label',{class:'chk'}, charge, h('span',{},'Charge the customer for this label (adds it as shipping)')),
+    err, getBtn, ratesBox, confirmBox,
+    h('div',{class:'stickyfoot'}, h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:closeSheet},'Close'), buyBtn))), {noFocus:true});
+}
+function showUpsLabel(key){
+  const m = invMeta(key); const inv = baseInvoice(key);
+  const t = trackInfo(m);
+  const voidBtn = h('button',{class:'linkdanger',type:'button'},'Void label');
+  voidBtn.addEventListener('click', ()=>confirmSheet('Void UPS label', 'Void the label '+m.tracking+'? Do this only if the parcel has not been handed to UPS. The order goes back to Packed.', 'Void label', async ()=>{
+    try { await (await window.claude.use('ups')).void(m.upsLabelId); }
+    catch(e){ toast(upsMsg(e)); return false; }
+    const patch = {upsLabelId:'', tracking:'', shipStatus:'packed', shippedAt:null, trackStatus:'', trackCode:'', delivered:false, trackEta:'', trackedAt:'', labelCost:0, labelService:'', labelCharged:false, labelTest:false};
+    if (m.labelCharged) patch.shipping = Math.max(0, round2(num(m.shipping)-num(m.labelCost)));
+    localMeta(key, patch);
+    const ok = await write(()=>saveInvoiceMeta(key, patch));
+    if (ok){ toast('Label voided'); setTimeout(()=>openUpsLabel(key), 150); }
+    return ok;
+  }));
+  openSheet('UPS label', h('div',{},
+    h('p',{style:'margin:0 0 10px'}, h('span',{class:'sku'}, inv.no), ' ', inv.name, m.labelTest ? h('span',{class:'badge b-q',style:'margin-left:8px'},'Test label (not real)') : null),
+    h('div',{class:'paybox upslabel'},
+      h('div',{class:'hint'}, m.labelService || 'UPS'),
+      h('div',{style:'font-family:var(--fn);font-size:22px;letter-spacing:.02em;margin:4px 0;overflow-wrap:anywhere'}, m.tracking),
+      h('div',{}, (m.delivered ? 'Delivered' : 'Shipped')+(num(m.labelCost)>0 ? ' · label '+money(m.labelCost)+(m.labelCharged ? ', charged to the customer' : '') : '')),
+      t.trackStatus ? h('div',{style:'font-weight:600;margin-top:4px'}, t.trackStatus) : null,
+      t.trackUrl ? h('a',{class:'lnk',href:t.trackUrl,target:'_blank',rel:'noopener noreferrer',style:'display:inline-block;margin-top:6px'},'Track package') : null),
+    h('div',{class:'foot',style:'flex-direction:column'},
+      h('button',{class:'btn primary',type:'button',onclick:()=>downloadUpsLabel(m.upsLabelId, m.tracking)},'Download label'),
+      h('button',{class:'btn',type:'button',onclick:()=>openTrackText(key)},'Text tracking'),
+      h('button',{class:'btn',type:'button',onclick:()=>openUpsLabel(key, true)},'Buy another'),
+      h('button',{class:'btn',type:'button',onclick:closeSheet},'Close')),
+    h('p',{class:'hint',style:'margin-top:10px'},'The label is a 4 × 6 PDF for a label printer. Print it at 100% (actual size).'),
+    h('div',{style:'text-align:center'}, voidBtn)), {noFocus:true});
+  refreshTracking([key]).then(n=>{ if (n && document.querySelector('.sheet .upslabel')) showUpsLabel(key); });
+}
+
+// Live status for UPS parcels: shipped, not delivered, checked at most every 60 minutes per invoice (trackedAt).
+const ymdText = (v, wd) => { const [y,mo,d] = String(v||'').split('-').map(Number); return y ? new Date(y, mo-1, d).toLocaleDateString(undefined, wd ? {weekday:'short',month:'short',day:'numeric'} : {month:'short',day:'numeric'}) : ''; };
+function trackPatch(t){
+  const delivered = !!t.delivered;
+  const st = delivered ? 'Delivered'+(t.delivered_at ? ' '+ymdText(t.delivered_at) : '') : (t.status||'')+(t.eta ? ' · arrives '+ymdText(t.eta, true) : '');
+  return {trackStatus:st, trackCode:t.code||'', delivered, trackEta:t.eta||'', trackedAt:nowIso()};
+}
+const upsTrackDue = m => !!(m && m.carrier==='UPS' && m.tracking && m.shipStatus==='shipped' && !m.delivered && !(Date.now()-Date.parse(m.trackedAt||0) < 60*60*1000));
+const upsBusy = new Set(), upsFailed = {};
+async function refreshTracking(keys){
+  if (!canUps() || !state.db) return 0;
+  const due = keys.filter(k=>!upsBusy.has(k) && !(Date.now()-(upsFailed[k]||0) < 10*60*1000) && upsTrackDue(invMeta(k))).slice(0, 10);
+  if (!due.length) return 0;
+  due.forEach(k=>upsBusy.add(k));
+  let n = 0;
+  try {
+    const ups = await window.claude.use('ups');
+    for (const k of due){
+      try { const m = invMeta(k); const t = await ups.track(m.tracking); if (invMeta(k).tracking!==m.tracking) continue;
+        const patch = trackPatch(t); localMeta(k, patch); await saveInvoiceMeta(k, patch); n++; }
+      catch(e){ upsFailed[k] = Date.now(); }
+    }
+  } catch(e){}
+  finally { due.forEach(k=>upsBusy.delete(k)); }
+  return n;
+}
+function openTrackText(key){
+  const d = baseInvoice(key); const m = invMeta(key);
+  const first = String(d.name).trim().split(/\s+/)[0] || 'there';
+  const msg = h('textarea',{style:'min-height:120px'});
+  msg.value = `Hi ${first}, your order ${d.no} from ${BRAND()} has shipped${m.carrier ? ' with '+m.carrier : ''}.` + (d.trackUrl ? ` Track it here: ${d.trackUrl}` : m.tracking ? ` Tracking number: ${m.tracking}` : '');
+  const phone = String(d.phone||'').replace(/[^\d+]/g,'');
+  const smsA = phone ? h('a',{class:'btn primary',style:'text-align:center;text-decoration:none'},'Open in Messages') : null;
+  const mailA = d.email ? h('a',{class:'btn',style:'text-align:center;text-decoration:none'},'Open in Email') : null;
+  const sync = ()=>{ const t = encodeURIComponent(msg.value);
+    if (smsA) smsA.href = 'sms:'+phone+'?&body='+t;
+    if (mailA) mailA.href = 'mailto:'+d.email+'?subject='+encodeURIComponent('Your order '+d.no+' has shipped')+'&body='+t; };
+  msg.addEventListener('input', sync); sync();
+  const copy = h('button',{class:smsA ? 'btn' : 'btn primary',type:'button',onclick:async()=>{
+    try { await navigator.clipboard.writeText(msg.value); toast('Message copied'); }
+    catch(e){ msg.select(); try { document.execCommand('copy'); toast('Message copied'); } catch(e2){ toast('Press and hold the text to copy it.'); } }
+  }},'Copy message');
+  openSheet('Tracking message', h('div',{},
+    h('p',{style:'margin:0 0 10px;font-size:14px'}, 'Let '+d.name+' know their order is on the way. Edit the message, then send it.'),
+    field('Message', msg),
+    !phone ? h('p',{class:'hint',style:'margin:-6px 0 10px'},'No phone number saved for this customer. Copy the message and send it through TikTok or Instagram instead.') : null,
+    h('div',{class:'foot',style:'flex-direction:column'}, smsA, mailA, copy)), {noFocus:true});
 }
 
 function openPayment(key, onDone){
@@ -1852,7 +2210,7 @@ table{border-collapse:collapse;width:calc(100% - 72px);margin:16px 36px}th{backg
 <div class="hd"><div style="display:flex;align-items:center;gap:14px"><img src="${LOGO}" alt="" style="width:54px;height:54px;border-radius:12px"><div><h1>Packing slip</h1><div class="s">${esc(BRAND())} x Stockroom</div></div></div><div class="r"><b>${esc(d.no)}</b>${esc(longDate(d.date))}</div></div>
 <div class="ship"><div class="l">Ship to</div><div class="w">${esc(d.name)}</div>${[d.handle,d.phone].filter(Boolean).map(x=>esc(x)).join('<br>')}${addr}</div>
 <table><thead><tr><th></th><th>Item</th><th class="r">Qty</th></tr></thead><tbody>${rows}</tbody></table>
-<div class="ft"><b>${esc(fmtN(d.lines.reduce((a,s)=>a+(s.qty||0),0)))} units</b>${d.note ? '<br>Notes: '+esc(d.note) : ''}${d.track ? '<br>Tracking: '+esc(d.track) : ''}</div></body></html>`;
+<div class="ft"><b>${esc(fmtN(d.lines.reduce((a,s)=>a+(s.qty||0),0)))} units</b>${d.note ? '<br>Notes: '+esc(d.note) : ''}${trackHtml(d)}</div></body></html>`;
 }
 function makePackingPdf(d){
   const J = window.jspdf && window.jspdf.jsPDF; if (!J) throw new Error('nolib');
@@ -1890,7 +2248,7 @@ function makePackingPdf(d){
   });
   y += 20;
   if (y > H - 100){ pageTop(); }
-  if (d.track){ ink(INK); font('bold',10); doc.text('Tracking', M, y); ink(BODY); font('normal',10); doc.text(ascii(d.track), M+62, y); y += 20; }
+  if (d.track){ ink(INK); font('bold',10); doc.text('Tracking', M, y); ink(BODY); font('normal',10); const tl = trackPdfLines(d); tl[0] = ascii(d.track); pdfLines(doc, tl, M+62, y, 14, RED); y += 6 + tl.length*14; }
   if (d.note){ ink(INK); font('bold',10); doc.text('Notes', M, y); ink(BODY); font('normal',10); doc.text(doc.splitTextToSize(ascii(d.note), W-2*M-60).slice(0,6), M+62, y); }
   const pages = doc.getNumberOfPages();
   for (let n=1;n<=pages;n++){ doc.setPage(n); fill(RED); doc.rect(0,H-8,W,8,'F'); ink(MUTE); font('normal',8.5); doc.text(ascii(d.no)+'   Page '+n+' of '+pages, W-M, H-22, {align:'right'}); }
@@ -1918,14 +2276,17 @@ function orderRow(v){
         h('div',{class:'meta'}, h('span',{class:'sku'}, v.no), h('span',{}, fmtDate(v.at)), h('span',{}, fmtN(v.count)+' unit'+(v.count===1?'':'s'))),
         h('div',{class:'meta'},
           statusBadge(v.status, v.paid ? '' : (' · '+money(v.balance)+' due'+(days>0 ? ' · '+days+'d' : ''))),
-          h('span',{class:'badge '+(v.ship==='shipped'?'b-in':v.ship==='packed'?'b-q':'b-out')}, shipLabel(v.ship))),
+          h('span',{class:'badge '+(v.ship==='shipped'?'b-in':v.ship==='packed'?'b-q':'b-out')}, v.delivered ? 'Delivered' : shipLabel(v.ship))),
         v.payments.length ? h('div',{class:'meta'}, h('span',{}, v.payments.map(p=>p.method+' '+money(p.amount)).join(' · '))) : null,
-        v.tracking ? h('div',{class:'meta'}, h('span',{}, (v.carrier ? v.carrier+' ' : '')+v.tracking), url ? h('a',{class:'lnk',href:url,target:'_blank',rel:'noopener noreferrer'},'Track') : null) : null),
+        v.tracking ? h('div',{class:'meta'}, h('span',{}, (v.carrier ? v.carrier+' ' : '')+v.tracking), url ? h('a',{class:'lnk',href:url,target:'_blank',rel:'noopener noreferrer'},'Track') : null) : null,
+        v.trackStatus ? h('div',{class:'meta trackst'}, h('span',{}, v.trackStatus)) : null),
       h('div',{class:'qty'}, h('b',{style:'font-size:17px'}, money(v.total)))),
     h('div',{class:'acts'},
       !v.paid ? h('button',{class:'btn primary',type:'button',onclick:()=>openPayment(v.key)},'Record payment') : null,
       h('button',{class:'btn'+((v.paid && v.ship!=='shipped') ? ' primary' : ''),type:'button',onclick:step[1]}, step[0]),
       !v.paid ? h('button',{class:'btn',type:'button',onclick:()=>openRemind(v.key)},'Text reminder') : null,
+      v.ship==='shipped' && v.tracking ? h('button',{class:'btn',type:'button',onclick:()=>openTrackText(v.key)},'Text tracking') : null,
+      canUps() && v.ship!=='shipped' ? h('button',{class:'btn',type:'button',onclick:()=>openUpsLabel(v.key)},'Buy UPS label') : null,
       h('button',{class:'btn',type:'button',onclick:()=>savePackingSlip(baseInvoice(v.key))},'Packing slip'),
       h('button',{class:'btn',type:'button',onclick:()=>openInvoice(v.key)},'Invoice')));
 }
@@ -1933,7 +2294,7 @@ function orderLine(v){
   return h('button',{class:'oline',type:'button',onclick:()=>openOrder(v.key)},
     h('span',{class:'ono'}, v.no), h('span',{class:'odate'}, fmtDate(v.at)), h('span',{class:'ocust'}, v.customerName || 'No customer'),
     h('span',{class:'opay'}, statusBadge(v.status)),
-    h('span',{class:'oship'}, h('span',{class:'badge '+(v.ship==='shipped'?'b-in':v.ship==='packed'?'b-q':'b-out')}, shipLabel(v.ship))),
+    h('span',{class:'oship'}, h('span',{class:'badge '+(v.ship==='shipped'?'b-in':v.ship==='packed'?'b-q':'b-out')}, v.delivered ? 'Delivered' : shipLabel(v.ship))),
     h('span',{class:'ototal'}, money(v.total)));
 }
 // The customer's phone and email (and, with showAddr, their address), with a button to add a missing phone or
@@ -1953,6 +2314,7 @@ function custContact(cust, reopen, showAddr){
 }
 function openOrder(key){
   const v = allInvoices().find(x=>x.key===key); if (!v){ closeSheet(); return; }
+  refreshTracking([key]).then(n=>{ const t = document.querySelector('.sheet[aria-label="Order '+v.no+'"]'); if (n && t) openOrder(key); });
   const sh = round2(num(invMeta(key).shipping));
   const cust = v.customerId ? state.customers.find(c=>c.id===v.customerId) : null;
   openSheet('Order '+v.no, h('div',{}, orderRow(v),
@@ -1965,6 +2327,7 @@ function renderOrders(){
   if (state.status==='offline' && !state.loaded.sales){ host.append(h('p',{class:'empty'},'Orders cannot load because storage is not available in this view.')); return; }
   if (!state.loaded.sales || !state.loaded.invoices){ host.append(h('p',{class:'empty'},'Loading orders…')); return; }
   const all = allInvoices();
+  refreshTracking(all.filter(v=>v.carrier==='UPS' && v.ship==='shipped' && !v.delivered).map(v=>v.key));
   if (!all.length){ host.append(h('p',{class:'empty'},'No orders yet. Tap New invoice to build one, or sell an item. Every sale creates an invoice.')); return; }
   const unpaid = all.filter(v=>!v.paid);
   const owed = round2(unpaid.reduce((a,v)=>a+v.balance,0));
@@ -3755,7 +4118,7 @@ function askTools(){
         if (st==='owing') list = list.filter(v=>v.balance>0.004); else if (st==='paid'||st==='partial'||st==='unpaid') list = list.filter(v=>v.status===st); else if (st!=='all') list = list.filter(v=>v.ship===st);
         if (a.customer) list = list.filter(v=>lc(v.customerName).includes(lc(a.customer)));
         const limit = cap(a.limit, 25, 60);
-        return {matching:list.length, balance_due_total:round2(list.reduce((x,v)=>x+v.balance,0)), rows:list.slice(0,limit).map(v=>({invoice:v.no, date:localDay(v.at), customer:v.customerName||'No customer', total:v.total, paid:v.paidAmt, balance_due:v.balance, payment_status:v.status, payments:v.payments.map(p=>p.method+' '+p.amount), shipping_status:v.ship, tracking:v.tracking||'', age_days:daysSince(v.at)}))};
+        return {matching:list.length, balance_due_total:round2(list.reduce((x,v)=>x+v.balance,0)), rows:list.slice(0,limit).map(v=>({invoice:v.no, date:localDay(v.at), customer:v.customerName||'No customer', total:v.total, paid:v.paidAmt, balance_due:v.balance, payment_status:v.status, payments:v.payments.map(p=>p.method+' '+p.amount), shipping_status:v.ship, tracking:v.tracking||'', tracking_status:v.trackStatus||'', age_days:daysSince(v.at)}))};
       }}
   ];
 }
@@ -5516,6 +5879,7 @@ function openExport(){
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('inventory-'+day+'.csv',[['SKU','Name','Category','Quantity','Sizes (pairs)','Cost','Small price','Medium price','Large price','Location','Queued','Notes','Received']].concat(state.items.map(i=>[i.sku,i.name,catLabel(i.category),i.qty,csvSizes(i),i.cost,tierPrices(i).small,tierPrices(i).medium,tierPrices(i).large,i.location,i.queued?'yes':'no',i.notes,i.createdAt])))},'Inventory'),
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('customers-'+day+'.csv',[['Name','Type','Size','Handle','Phone','Email','Addresses','Notes','Added']].concat(state.customers.map(c=>[c.name,ctypeLabel(c.type),c.bracket,c.handle,c.phone,c.email,addrList(c).map(a=>(a.label?a.label+': ':'')+a.text.replace(/\n/g,', ')).join(' | '),c.notes,c.createdAt])))},'Customers'),
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openExport())},'StockX settings') : null,
+      state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openExport())},'UPS shipping settings') : null,
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('sales-'+day+'.csv',[['Date','Invoice','SKU','Item','Quantity','Unit price','Total','Customer','Note']].concat(state.sales.map(s=>[s.at,s.invoiceNo||'',s.sku,s.name,s.qty,s.unitPrice,s.total,s.customerName,s.note])))},'Sales'))), {noFocus:true});
 }
 
@@ -6197,7 +6561,7 @@ const OP_READ = {
     const d = baseInvoice(key);
     return {invoice_no:d.no, date:localDay(d.date), customer:d.name, customer_id:invoiceSales(key)[0]?.customerId||'', lines:d.lines.map(s=>({item:lineName(s), sku:s.sku, qty:s.qty, unit_price:s.unitPrice, total:s.total})),
       subtotal:d.subtotal, shipping:d.shipping, total:d.total, paid:d.paidAmt, balance:d.balance, status:d.status, payments:d.payments.map(p=>({method:p.method, amount:num(p.amount), date:localDay(p.at)})),
-      shipping_status:shipOf(key), tracking:d.track||'', note:d.note||''};
+      shipping_status:shipOf(key), tracking:d.track||'', tracking_status:d.trackStatus||'', note:d.note||''};
   },
   sales_report(a){
     const r = opRange(a.from, a.to), sales = state.sales.filter(s=>{ const t = Date.parse(s.at); return t>=r.from && t<r.to; });

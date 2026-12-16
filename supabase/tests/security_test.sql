@@ -663,6 +663,75 @@ select t.ok((select not has_keys and not connected from public.stockx_status((se
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select public.stockx_disconnect((select v::uuid from ids where k='A'));
 select t.ok((select has_keys and not connected from public.stockx_status((select v::uuid from ids where k='A'))), 'stockx: disconnecting forgets the tokens and keeps the keys');
+-- UPS shipping.
+reset role;
+insert into public.ups_links(company_id, client_id, client_secret, account_number, access_token)
+  select v::uuid, 'UPS-CID', 'UPS-SECRET', 'A1B2C3', 'UPS-TOKEN' from ids where k = 'A'
+  on conflict (company_id) do update set client_id = excluded.client_id, client_secret = excluded.client_secret, account_number = excluded.account_number, access_token = excluded.access_token;
+insert into public.ups_labels(company_id, invoice_key, tracking, shipment_id, service, cost, label)
+  select v::uuid, 'INV-0042', '1ZA1B2C30300000001', '1ZA1B2C30300000001', '03', 12.34, 'R0lGODlh' from ids where k = 'A';
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok((select has_keys and has_account and account_hint = '…2C3' and not test_mode from public.ups_status((select v::uuid from ids where k='A'))), 'ups: owner sees that UPS is set up, with only the end of the account number');
+select t.fails($$select * from public.ups_links$$, 'ups: keys and tokens cannot be read, even by the owner');
+select t.fails($$update public.ups_links set client_secret = 'x'$$, 'ups: keys cannot be written from the app');
+select t.fails($$insert into public.ups_links(company_id, client_id) select v::uuid, 'x' from ids where k = 'B'$$, 'ups: keys cannot be added from the app');
+select t.ok(t.count('select * from public.ups_labels') = 1, 'ups: owner sees the company''s labels');
+select t.fails($$insert into public.ups_labels(company_id, tracking) select v::uuid, '1ZFAKE' from ids where k = 'A'$$, 'ups: labels cannot be added from the app');
+select t.fails($$update public.ups_labels set cost = 0$$, 'ups: labels cannot be changed from the app');
+select t.fails($$delete from public.ups_labels$$, 'ups: labels cannot be deleted from the app');
+select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
+select t.ok((select has_keys from public.ups_status((select v::uuid from ids where k='A'))), 'ups: admins see the set-up');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok((select has_keys and has_account from public.ups_status((select v::uuid from ids where k='A'))), 'ups: staff see that UPS is set up');
+select t.works($$select public.ups_require_staff((select v::uuid from ids where k='A'))$$, 'ups: staff can ship');
+select t.fails($$select public.ups_require_admin((select v::uuid from ids where k='A'))$$, 'ups: staff cannot set up UPS');
+select t.ok((select tracking = '1ZA1B2C30300000001' from public.ups_labels), 'ups: staff can read the company''s labels');
+select t.fails($$select * from public.ups_links$$, 'ups: staff cannot read the keys');
+select t.fails($$update public.ups_labels set voided_at = now()$$, 'ups: staff cannot change labels from the app');
+select t.fails($$select public.ups_disconnect((select v::uuid from ids where k='A'))$$, 'ups: staff cannot disconnect');
+select t.as_user('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com');
+select t.fails($$select * from public.ups_status((select v::uuid from ids where k='A'))$$, 'ups: viewers cannot see the set-up');
+select t.fails($$select public.ups_require_staff((select v::uuid from ids where k='A'))$$, 'ups: viewers cannot ship');
+select t.ok(t.count('select * from public.ups_labels') = 0, 'ups: viewers cannot read labels');
+select t.fails($$select public.ups_disconnect((select v::uuid from ids where k='A'))$$, 'ups: viewers cannot disconnect');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select * from public.ups_status((select v::uuid from ids where k='A'))$$, 'ups: another company cannot see the set-up');
+select t.fails($$select public.ups_require_staff((select v::uuid from ids where k='A'))$$, 'ups: another company cannot ship for A');
+select t.ok(t.count('select * from public.ups_labels') = 0, 'ups: another company cannot read A''s labels');
+select t.fails($$select public.ups_disconnect((select v::uuid from ids where k='A'))$$, 'ups: another company cannot disconnect');
+select t.ok((select not has_keys and not has_account and account_hint = '' from public.ups_status((select v::uuid from ids where k='B'))), 'ups: B is not set up');
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-0042', '{"shipStatus":"shipped","carrier":"UPS","tracking":"1ZB-OTHER-COMPANY"}' from ids where k = 'B'
+  on conflict (company_id, coll, id) do update set data = excluded.data;
+reset role; set role anon;
+select t.fails($$select * from public.ups_status((select v::uuid from ids where k='A'))$$, 'ups: signed-out visitors cannot see the set-up');
+select t.fails($$select * from public.ups_labels$$, 'ups: anon cannot read labels');
+-- Tracking in the order portal: only once the invoice is shipped, and only the customer's own orders.
+reset role; set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select public.portal_set((select v::uuid from ids where k='A'), 'acme-shop', true);
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-0042', '{"shipStatus":"packed","carrier":"UPS","tracking":"1ZA1B2C30300000001","trackStatus":"Label created","shipping":9}' from ids where k = 'A'
+  on conflict (company_id, coll, id) do update set data = excluded.data;
+select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
+select t.ok((select carrier = '' and tracking = '' and track_status = '' and not delivered from public.portal_my_orders('acme-shop') where invoice_no = 'INV-0042'), 'ups portal: no tracking before the invoice is shipped');
+select t.ok((select carrier = '' and tracking = '' from public.portal_my_orders('acme-shop') where status = 'cancelled'), 'ups portal: an order with no invoice has no tracking');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+update public.docs set data = data || '{"shipStatus":"shipped","trackStatus":"In transit · arrives Thu, Dec 18"}' where coll = 'invoices' and id = 'INV-0042' and company_id = (select v::uuid from ids where k='A');
+select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
+select t.ok((select carrier = 'UPS' and tracking = '1ZA1B2C30300000001' and track_status like 'In transit%' and not delivered from public.portal_my_orders('acme-shop') where invoice_no = 'INV-0042'), 'ups portal: the customer sees the tracking of a shipped order (from their own company''s invoice)');
+select t.ok((select to_jsonb(o)::text not like '%shipping%' and to_jsonb(o)::text not like '%"9"%' from public.portal_my_orders('acme-shop') o where invoice_no = 'INV-0042'), 'ups portal: nothing else from the invoice is shown');
+select t.ok(t.count('select * from public.ups_labels') = 0 and t.count('select * from public.docs') = 0, 'ups portal: the customer cannot read labels or invoices');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+update public.docs set data = data || '{"delivered":true,"trackStatus":"Delivered Dec 18"}' where coll = 'invoices' and id = 'INV-0042' and company_id = (select v::uuid from ids where k='A');
+select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
+select t.ok((select delivered and track_status = 'Delivered Dec 18' from public.portal_my_orders('acme-shop') where invoice_no = 'INV-0042'), 'ups portal: the customer sees that it was delivered');
+select t.as_user('00000000-0000-0000-0000-0000000000c2', 'dan@shop.com');
+select t.ok(t.count($$select * from public.portal_my_orders('acme-shop') where invoice_no = 'INV-0042' or tracking <> '' or carrier <> '' or delivered$$) = 0, 'ups portal: another customer sees none of those orders or their tracking');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select public.ups_disconnect((select v::uuid from ids where k='A'));
+select t.ok((select not has_keys and not has_account from public.ups_status((select v::uuid from ids where k='A'))), 'ups: owner can disconnect, which forgets the keys');
+select t.ok(t.count('select * from public.ups_labels') = 1, 'ups: labels stay listed after disconnecting');
+select public.portal_set((select v::uuid from ids where k='A'), 'acme-shop', false);
 -- "Sell to us" portal.
 reset role;
 insert into auth.users values ('00000000-0000-0000-0000-0000000000e1', 'sam@seller.com'), ('00000000-0000-0000-0000-0000000000e2', 'tia@seller.com');

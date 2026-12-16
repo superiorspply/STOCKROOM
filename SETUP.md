@@ -213,6 +213,21 @@ The shoe box scan can show StockX's lowest ask and highest bid for a style code 
 3. **Set the Callback URL at StockX.** On developer.stockx.com → **Applications**, edit your app and set its Callback URL to exactly `https://stockroominc.com/`.
 4. **Connect.** In Stockroom, go to **Export → StockX settings**. Paste the **Client ID**, **Client Secret** and **API Key** from the StockX Keys page, click **Save keys**, then **Connect StockX** and sign in to StockX. Stockroom keeps the sign-in fresh after that.
 
+## UPS shipping labels
+
+Stockroom can show UPS rates, buy a UPS label for an invoice (charged to your own UPS account) and print it, and check tracking. Customers see the tracking number and a **Track package** link on their order in the order portal once the invoice is shipped.
+
+### Setting up UPS (once)
+
+1. **Make a UPS developer app.** Sign in at [developer.ups.com](https://developer.ups.com) with your UPS account, go to **Apps → Create Application**, and link it to your UPS shipping account. Add these products: **Authorization (OAuth)**, **Rating**, **Shipping** and **Tracking**. If it asks for a callback URL, use `https://stockroominc.com/` (Stockroom does not use it). When the app is made, copy its **Client ID** and **Client Secret**.
+2. **Find your UPS account number.** It is the 6-character shipper number (letters and digits, e.g. `A1B2C3`) shown on ups.com under **Account Summary**, or on your UPS invoices.
+3. **Run the database update.** In the Supabase **SQL Editor**, run [`supabase/migrations/20261219000000_ups.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261219000000_ups.sql).
+4. **Deploy the function.** In Supabase, go to **Edge Functions → Deploy a new function → Via Editor**, name it exactly `ups`, replace the sample code with everything in [`supabase/functions/ups/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/ups/index.ts), and click **Deploy**. Then open the function's **Details** and turn **Verify JWT** off. It needs no secrets.
+5. **Paste the keys.** In Stockroom, go to **Export → UPS shipping settings**. Paste the **Client ID**, **Client Secret** and **account number**, tick **Test mode** for now, and save. Stockroom checks the keys with UPS straight away. Fill in your ship-from address and usual box size there too.
+6. **Try it in test mode first.** Open an invoice, click **Buy UPS label**, check the rates and buy one. Test labels are not real and cost nothing. When that works, go back to UPS shipping settings, untick **Test mode** and save; labels bought after that are real and charged to your UPS account.
+
+Owners and admins set it up; owners, admins and staff can buy labels and check tracking. Viewers can't.
+
 ## Applications and the mentorship website
 
 The mentorship website (the `mentorship/` folder) sends each application into Stockroom. They show up under **Reports → Applications**, which only owners and admins can see. You can mark each one New, Contacted, Call booked, Enrolled or Not a fit, keep notes, and email them straight from it. The website itself can only send an application: it can never read one.

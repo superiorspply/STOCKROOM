@@ -143,6 +143,15 @@ try {
   const calls2 = await (await fetch(API + '/mock-ups/calls')).json();
   check(calls2.filter(c => /track/.test(JSON.stringify(c))).length === tracks, 'a delivered parcel is not checked again');
 
+  // The UPS tab in the sidebar shows the setup and the parcel.
+  await P.locator('.sheet').last().getByRole('button', {name:'Close', exact:true}).locator('visible=true').first().click().catch(()=>{});
+  await P.locator('.backdrop').waitFor({state:'detached', timeout:5000}).catch(()=>{});
+  await P.getByRole('tab', {name:'UPS'}).click();
+  await P.locator('#view').getByText('UPS is ready').waitFor({timeout:8000});
+  const tabTxt = await P.locator('#view').textContent();
+  check(tabTxt.includes('Shipped with UPS') && tabTxt.includes(tracking) && tabTxt.includes('Delivered'), 'the UPS tab lists the delivered parcel');
+  await goTab(P, 'Orders');
+  await P.locator('.oline').first().click(); await P.waitForTimeout(500);
   // Void the label.
   await sheet.getByRole('button', {name:'Tracking', exact:true}).click();
   await sheet.getByRole('button', {name:'UPS label'}).click();

@@ -70,16 +70,16 @@ try {
   await sheet.getByRole('button', {name:'Buy UPS label'}).click();
   await P.getByRole('heading', {name:'UPS label'}).waitFor({timeout:8000});
   const pre = {name:await sheet.getByLabel('Name', {exact:true}).inputValue(), l1:await sheet.getByLabel('Street').inputValue(), l2:await sheet.getByLabel('Apt or suite').inputValue(),
-    city:await sheet.getByLabel('City').inputValue(), st:await sheet.getByLabel('State').inputValue(), zip:await sheet.getByLabel('ZIP').inputValue(), w:await sheet.getByLabel('Weight (lb)').inputValue()};
+    city:await sheet.getByLabel('City').inputValue(), st:await sheet.getByLabel('State').inputValue(), zip:await sheet.getByLabel('ZIP').inputValue(), w:await sheet.getByLabel('Weight per box (lb)').inputValue()};
   check(pre.name === 'Dana Ruiz' && pre.l1 === '12 Oak Ave' && pre.l2 === 'Apt 3' && pre.city === 'Denver' && pre.st === 'CO' && pre.zip === '80202' && pre.w === '3',
     'the ship-to address is read from the customer\'s one-line address and the package from the defaults (' + JSON.stringify(pre) + ')');
 
   // Too heavy: UPS's own error is shown.
-  await sheet.getByLabel('Weight (lb)').fill('200');
+  await sheet.getByLabel('Weight per box (lb)').fill('200');
   await sheet.getByRole('button', {name:'Get rates'}).click();
   await sheet.getByText(/maximum per package weight/).waitFor({timeout:15000});
   check(true, 'an error from UPS is shown');
-  await sheet.getByLabel('Weight (lb)').fill('3');
+  await sheet.getByLabel('Weight per box (lb)').fill('3');
   await sheet.getByRole('button', {name:/Get rates/}).click();
   await sheet.locator('.upsrate').first().waitFor({timeout:15000});
   const rates = await sheet.locator('.upsrate').allTextContents();
@@ -149,7 +149,38 @@ try {
   await P.getByRole('tab', {name:'UPS'}).click();
   await P.locator('#view').getByText('UPS is ready').waitFor({timeout:8000});
   const tabTxt = await P.locator('#view').textContent();
-  check(tabTxt.includes('Shipped with UPS') && tabTxt.includes(tracking) && tabTxt.includes('Delivered'), 'the UPS tab lists the delivered parcel');
+  check(tabTxt.includes('Invoices shipped with UPS') && tabTxt.includes(tracking) && tabTxt.includes('Delivered'), 'the UPS tab lists the delivered parcel');
+  // A label to anyone, with no invoice.
+  await P.locator('#view').getByRole('button', {name:'+ New label'}).click();
+  const ns = P.locator('.sheet').last();
+  await ns.getByLabel('Name').fill('Sam Lee');
+  await ns.getByLabel('Phone').fill('(212) 555-0100');
+  await ns.getByLabel('Street').fill('400 Park Ave');
+  await ns.getByLabel('City').fill('New York');
+  await ns.getByLabel('State').fill('NY');
+  await ns.getByLabel('ZIP').fill('10022');
+  await ns.getByLabel('Reference').fill('Sample box');
+  await ns.getByLabel('Boxes').fill('2');
+  await ns.getByRole('button', {name:'Get rates'}).click();
+  await ns.getByText('UPS Ground').first().waitFor({timeout:15000});
+  await ns.getByRole('button', {name:/^Buy label/}).click();
+  await ns.getByRole('button', {name:'Yes, buy it'}).click();
+  await ns.locator('.upslabel').waitFor({timeout:15000});
+  const anyTrack = (await ns.locator('.upslabel').textContent()).match(/1Z[0-9A-Z]{16}/)?.[0] || '';
+  check(!!anyTrack && (await ns.textContent()).includes('Sam Lee'), 'a label can be bought for anyone, without an invoice (' + anyTrack + ')');
+  check((await ns.textContent()).includes('2 boxes:'), 'two boxes give two tracking numbers');
+  const [nd] = await Promise.all([P.waitForEvent('download'), ns.getByRole('button', {name:'Download all 2 labels'}).click()]);
+  const npdf = (await readDl(nd)).toString('latin1');
+  check(npdf.startsWith('%PDF-') && (npdf.match(/\/Type \/Page[^s]/g) || []).length === 2, 'both labels download in one PDF, a page each');
+  const shipCall = (await (await fetch(API + '/mock-ups/calls')).json()).filter(c => /shipments\/v2409\/ship/.test(c.api || '')).pop();
+  const pkgs = shipCall.body.ShipmentRequest.Shipment.Package;
+  check(pkgs.length === 2 && !JSON.stringify(shipCall.body).includes('DeclaredValue') && pkgs.every(x => !x.PackageServiceOptions), 'UPS is asked for 2 boxes with no insurance (declared value)');
+  const sdoc = await P.evaluate(async t => { const s = await (await window.claude.use('db')).collection('shipments').get(); return s.docs.map(d => d.data()).find(x => x.tracking === t) || null; }, anyTrack);
+  check(sdoc && sdoc.ref === 'Sample box' && sdoc.to.city === 'New York' && sdoc.boxes.length === 2, 'the label is saved to the Labels to anyone list');
+  await ns.getByRole('button', {name:'Close', exact:true}).locator('visible=true').first().click();
+  await P.locator('.backdrop').waitFor({state:'detached', timeout:5000}).catch(()=>{});
+  await P.locator('#view').getByText(anyTrack).waitFor({timeout:8000});
+  check((await P.locator('#view').textContent()).includes('Labels to anyone'), 'the UPS tab lists labels to anyone');
   await goTab(P, 'Orders');
   await P.locator('.oline').first().click(); await P.waitForTimeout(500);
   // Void the label.

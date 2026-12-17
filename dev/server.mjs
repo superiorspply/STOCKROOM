@@ -162,27 +162,29 @@ async function mockUps(req, res, url){
   const charge = v => ({CurrencyCode:'USD', MonetaryValue:v.toFixed(2)});
   if (p === '/api/rating/v2409/Shop'){
     const s = body && body.RateRequest && body.RateRequest.Shipment || {};
-    const pk = [].concat(s.Package || [])[0];
+    const pks = [].concat(s.Package || []), pk = pks[0], n = pks.length;
     if (!s.Shipper || !s.ShipTo || !pk) return bad('111100', 'Missing or invalid shipment details.');
-    if (weightOf(pk) > 150) return bad('111035', 'The maximum per package weight is 150 lbs.');
+    if (pks.some(x => weightOf(x) > 150)) return bad('111035', 'The maximum per package weight is 150 lbs.');
+    if (pks.some(x => x.PackageServiceOptions)) return bad('111100', 'Stand-in UPS: no package options (insurance) expected.');
     const days = {'03':'', '02':'2', '01':'1'};
     return send(res, 200, {RateResponse:{Response:{ResponseStatus:{Code:'1', Description:'Success'}}, RatedShipment:Object.keys(days).map(c => ({
-      Service:{Code:c, Description:''}, BillingWeight:{UnitOfMeasurement:{Code:'LBS'}, Weight:String(Math.ceil(weightOf(pk)))},
-      TotalCharges:charge(UPS_RATES[c] * 1.25), NegotiatedRateCharges:{TotalCharge:charge(UPS_RATES[c])},
+      Service:{Code:c, Description:''}, BillingWeight:{UnitOfMeasurement:{Code:'LBS'}, Weight:String(Math.ceil(weightOf(pk) * n))},
+      TotalCharges:charge(UPS_RATES[c] * 1.25 * n), NegotiatedRateCharges:{TotalCharge:charge(UPS_RATES[c] * n)},
       GuaranteedDelivery:days[c] ? {BusinessDaysInTransit:days[c]} : undefined}))}});
   }
   if (p === '/api/shipments/v2409/ship'){
     const s = body && body.ShipmentRequest && body.ShipmentRequest.Shipment || {};
-    const pk = [].concat(s.Package || [])[0], code = s.Service && s.Service.Code;
+    const pks = [].concat(s.Package || []), pk = pks[0], code = s.Service && s.Service.Code, n = pks.length;
     if (!s.Shipper || s.Shipper.ShipperNumber !== UPS.account) return bad('120100', 'Missing or invalid shipper number');
     if (!s.ShipTo || !pk || !UPS_RATES[code]) return bad('120100', 'Missing or invalid shipment details.');
-    if (weightOf(pk) > 150) return bad('120601', 'The maximum per package weight is 150 lbs.');
-    const tracking = '1Z' + UPS.account + code + String(10000000 + (++UPS.n)).slice(-8);
-    UPS.track[tracking] = 'I';
+    if (pks.some(x => weightOf(x) > 150)) return bad('120601', 'The maximum per package weight is 150 lbs.');
+    if (pks.some(x => x.PackageServiceOptions)) return bad('120100', 'Stand-in UPS: no package options (insurance) expected.');
+    const trackings = pks.map(() => '1Z' + UPS.account + code + String(10000000 + (++UPS.n)).slice(-8));
+    trackings.forEach(t => { UPS.track[t] = 'I'; });
     return send(res, 200, {ShipmentResponse:{Response:{ResponseStatus:{Code:'1', Description:'Success'}}, ShipmentResults:{
-      ShipmentCharges:{TotalCharges:charge(UPS_RATES[code] * 1.25)}, NegotiatedRateCharges:{TotalCharge:charge(UPS_RATES[code])},
-      ShipmentIdentificationNumber:tracking,
-      PackageResults:[{TrackingNumber:tracking, ShippingLabel:{ImageFormat:{Code:'GIF', Description:'GIF'}, GraphicImage:mockLabelGif(UPS.n)}}]}}});
+      ShipmentCharges:{TotalCharges:charge(UPS_RATES[code] * 1.25 * n)}, NegotiatedRateCharges:{TotalCharge:charge(UPS_RATES[code] * n)},
+      ShipmentIdentificationNumber:trackings[0],
+      PackageResults:trackings.map((t, i) => ({TrackingNumber:t, ShippingLabel:{ImageFormat:{Code:'GIF', Description:'GIF'}, GraphicImage:mockLabelGif(UPS.n - n + 1 + i)}}))}}});
   }
   if (p.startsWith('/api/shipments/v2409/void/cancel/') && req.method === 'DELETE'){
     const id = decodeURIComponent(p.split('/').pop());

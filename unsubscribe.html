@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unsubscribe</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="icons/favicon-32.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f4f5;color:#111;font:16px/1.5 Helvetica,Arial,system-ui,sans-serif}
+main{max-width:460px;margin:12vh auto 40px;padding:0 16px}
+.card{background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+h1{font-size:22px;margin:0 0 10px}
+p{margin:0 0 14px;color:#333}
+button{font:inherit;font-weight:700;background:#111;color:#fff;border:0;border-radius:12px;padding:13px 22px;cursor:pointer;min-height:46px}
+button[disabled]{opacity:.6;cursor:default}
+.muted{color:#777;font-size:14px}
+</style>
+</head>
+<body>
+<main><div class="card" id="box"><p class="muted">Loading…</p></div></main>
+<script src="config.js"></script>
+<script>
+// The unsubscribe link at the bottom of every Stockroom email (supabase/functions/email). The token in the link is
+// the only key: the page asks which company it is from, and unsubscribes only when the button is pressed, so a mail
+// scanner that opens links does not unsubscribe anyone by itself.
+(function(){
+  var C = window.STOCKROOM_CONFIG || {}, box = document.getElementById('box');
+  var t = new URLSearchParams(location.search).get('t') || '';
+  function el(tag, text, cls){ var e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+  function show(){ box.replaceChildren.apply(box, arguments); }
+  function rpc(fn){
+    return fetch(C.supabaseUrl + '/rest/v1/rpc/' + fn, {method:'POST', headers:{apikey:C.supabaseAnonKey, 'Content-Type':'application/json'}, body:JSON.stringify({t:t})})
+      .then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+  }
+  function doneMsg(company, email){
+    show(el('h1', 'You are unsubscribed'), el('p', (email ? email + ' will' : 'You will') + ' not get any more emails from ' + company + '.'),
+      el('p', 'If this was a mistake, reply to one of their emails and ask to be added back.', 'muted'));
+  }
+  if (!/^[0-9a-f-]{36}$/i.test(t)){
+    show(el('h1', 'Unsubscribe'), el('p', 'This link is not complete. Open the Unsubscribe link at the bottom of the email again.'),
+      el('p', 'If you opened a test email, this is expected: test emails have no working unsubscribe link.', 'muted'));
+    return;
+  }
+  rpc('email_unsubscribe_info').then(function(rows){
+    var r = rows && rows[0];
+    if (!r){ show(el('h1', 'Unsubscribe'), el('p', 'This unsubscribe link was not found. It may be from an old email.')); return; }
+    if (r.done){ doneMsg(r.company, r.email); return; }
+    var b = el('button', 'Unsubscribe');
+    b.addEventListener('click', function(){
+      b.disabled = true; b.textContent = 'One moment…';
+      rpc('email_unsubscribe').then(function(){ doneMsg(r.company, r.email); })
+        .catch(function(){ b.disabled = false; b.textContent = 'Unsubscribe'; box.append(el('p', 'That did not work. Check your connection and try again.', 'muted')); });
+    });
+    show(el('h1', 'Unsubscribe from ' + r.company), el('p', 'Stop getting emails from ' + r.company + ' at ' + r.email + '?'), b);
+  }).catch(function(){ show(el('h1', 'Unsubscribe'), el('p', 'This page could not load. Check your connection and try again.')); });
+})();
+</script>
+</body>
+</html>

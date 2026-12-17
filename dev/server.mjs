@@ -365,6 +365,38 @@ function realtime(server){
   });
 }
 
+/* ---------- a stand-in Resend ---------- */
+// Key 're_test_key' may do everything; 're_send_only' is a sending-only key (listing domains is refused like Resend
+// does). Domains: shop.test (verified) and pending.test (not yet). Sent emails are kept: GET /mock-resend/sent lists
+// them, POST /mock-resend/reset forgets them, POST /mock-resend/config {quota:N} refuses with monthly_quota_exceeded
+// once N emails have gone out (0 = no limit).
+const RS = {sent:[], quota:0, n:0};
+async function mockResend(req, res, url){
+  const p = url.pathname.replace('/mock-resend', '');
+  if (p === '/sent') return send(res, 200, RS.sent);
+  if (p === '/reset'){ RS.sent = []; RS.quota = 0; return send(res, 200, {ok:true}); }
+  if (p === '/config'){ const b = JSON.parse((await readBody(req)).toString() || '{}'); RS.quota = +b.quota || 0; return send(res, 200, {ok:true}); }
+  const key = String(req.headers.authorization || '').replace(/^Bearer /, '');
+  if (key !== 're_test_key' && key !== 're_send_only') return send(res, p === '/domains' ? 400 : 401, {statusCode:401, name:'validation_error', message:'API key is invalid'});
+  if (p === '/domains'){
+    if (key === 're_send_only') return send(res, 401, {statusCode:401, name:'restricted_api_key', message:'This API key is restricted to only send emails'});
+    return send(res, 200, {object:'list', has_more:false, data:[{id:'d1', name:'shop.test', status:'verified'}, {id:'d2', name:'pending.test', status:'pending'}]});
+  }
+  if (req.method === 'POST' && (p === '/emails' || p === '/emails/batch')){
+    const b = JSON.parse((await readBody(req)).toString() || 'null');
+    const list = p === '/emails' ? [b] : b;
+    if (!Array.isArray(list) || list.length > 100) return send(res, 422, {statusCode:422, name:'validation_error', message:'Send at most 100 emails'});
+    for (const e of list){
+      const dom = String(e.from || '').replace(/.*@/, '').replace(/>$/, '');
+      if (!['shop.test', 'resend.dev'].includes(dom)) return send(res, 403, {statusCode:403, name:'validation_error', message:'The ' + dom + ' domain is not verified.'});
+    }
+    if (RS.quota && RS.sent.length + list.length > RS.quota) return send(res, 429, {statusCode:429, name:'monthly_quota_exceeded', message:'You have reached your monthly email sending quota.'});
+    const ids = list.map(e => { const id = 'em_' + (++RS.n); RS.sent.push(Object.assign({id, idempotency:req.headers['idempotency-key'] || ''}, e)); return {id}; });
+    return send(res, 200, p === '/emails' ? ids[0] : {data:ids});
+  }
+  send(res, 404, {statusCode:404, name:'not_found', message:'Not found'});
+}
+
 /* ---------- edge functions (run with a small Deno stand-in) and a stand-in Claude API ---------- */
 // supabase/functions/<name>/index.ts runs as-is, except npm: imports point at dev/node_modules.
 // Claude requests go to /mock-anthropic, which returns MOCK_INVOICE and remembers what it was sent.
@@ -384,7 +416,8 @@ async function edgeFunction(name){
     TIKTOK_APP_KEY:TT.key, TIKTOK_APP_SECRET:TT.secret, TIKTOK_AUTH_URL:'http://localhost:' + API_PORT + '/mock-tiktok/authorize?service_id=42',
     TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth',
     STOCKX_API_BASE:'http://localhost:' + API_PORT + '/mock-stockx/api', STOCKX_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-stockx/auth',
-    UPS_API_BASE:'http://localhost:' + API_PORT + '/mock-ups'});
+    UPS_API_BASE:'http://localhost:' + API_PORT + '/mock-ups', RESEND_API_BASE:'http://localhost:' + API_PORT + '/mock-resend',
+    SITE_URL:'http://localhost:' + SITE_PORT});
   let handler = null;
   globalThis.Deno = {serve: h => { handler = h; }, env: {get: k => process.env[k]}};
   await import(file + '?t=' + Date.now());
@@ -393,7 +426,7 @@ async function edgeFunction(name){
 async function functions(req, res, url){
   const handler = await edgeFunction(url.pathname.split('/')[3]);
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req);
-  const r = await handler(new Request('http://localhost' + url.pathname, {method:req.method, headers:req.headers, body}));
+  const r = await handler(new Request('http://localhost' + url.pathname + url.search, {method:req.method, headers:req.headers, body}));
   res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer()));
 }
 async function mockClaude(req, res, url){
@@ -560,6 +593,7 @@ const api = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/mock-tiktok')) return await mockTikTok(req, res, url);
     if (url.pathname.startsWith('/mock-stockx')) return await mockStockX(req, res, url);
     if (url.pathname.startsWith('/mock-ups')) return await mockUps(req, res, url);
+    if (url.pathname.startsWith('/mock-resend')) return await mockResend(req, res, url);
     send(res, 404, {message:'not found'});
   } catch(e){ console.error(e); send(res, 500, {message:String(e.message || e)}); }
 });

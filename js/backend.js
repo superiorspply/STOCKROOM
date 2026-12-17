@@ -469,6 +469,56 @@ const runtime = {
       async disconnect(){ const {error} = await sb.rpc('ups_disconnect', {cid:S.company.id}); if (error) throw fail(error); }
     };
   },
+  email(){
+    // Email blasts go through the email edge function, which holds the company's Resend key and builds every email.
+    // Errors are Error(message) with .code ('not_setup', 'auth', 'domain', 'message', 'recipients', 'resend', ...).
+    const call = async body => {
+      const {data, error} = await sb.functions.invoke('email', {body:Object.assign({company_id:S.company.id}, body)});
+      if (error){
+        let j = {};
+        try { j = await error.context.json(); } catch(e){}
+        const err = new Error(j.error || (/Failed to send|fetch/i.test(error.message) ? 'Email sending is not set up yet, or you are offline.' : error.message));
+        err.code = j.code || ''; throw err;
+      }
+      return data;
+    };
+    const fail = error => { const e = new Error(/function|schema cache|relation/i.test(error.message) ? 'Email needs a database update. Run the latest email migration in Supabase.' : error.message); e.code = error.code || ''; return e; };
+    const msg = m => ({subject:m.subject || '', text:m.text || '', button:m.button || null, items:m.items || []});
+    return {
+      async status(){
+        const {data, error} = await sb.rpc('email_status', {cid:S.company.id});
+        if (error) throw fail(error);
+        const r = data && data[0] || {};
+        return {hasKey:!!r.has_key, keyHint:r.key_hint || '', fromEmail:r.from_email || '', fromName:r.from_name || '', replyTo:r.reply_to || '',
+          address:r.address || '', ready:!!r.has_key && !!r.from_email && !!r.address, updatedAt:r.updated_at || null};
+      },
+      // A blank key keeps the saved one; the key is checked with Resend before it is kept. Returns {ok, note}.
+      save: s => call({action:'save', api_key:s.apiKey || '', from_email:s.fromEmail || '', from_name:s.fromName || '', reply_to:s.replyTo || '', address:s.address || ''}),
+      // {subject, html, text} as one person would get it.
+      preview: (m, name) => call(Object.assign({action:'preview', name:name || ''}, msg(m))),
+      test: (m, to) => call(Object.assign({action:'test', to:to || ''}, msg(m))),
+      // recipients: [{email, name, source, ref}]. Returns {id, total, sent, failed, skipped, remaining, error}; call resume(id) while remaining > 0.
+      send: (m, recipients) => call(Object.assign({action:'send', recipients}, msg(m))),
+      resume: id => call({action:'resume', campaign_id:id}),
+      async campaigns(){
+        const {data, error} = await sb.from('email_campaigns').select('*').eq('company_id', S.company.id).order('created_at', {ascending:false}).limit(200);
+        if (error) throw fail(error);
+        return data || [];
+      },
+      async sends(campaignId){
+        const {data, error} = await sb.from('email_sends').select('id, email, name, source, ref, status, error, sent_at, unsubscribed_at')
+          .eq('company_id', S.company.id).eq('campaign_id', campaignId).order('created_at').limit(5000);
+        if (error) throw fail(error);
+        return data || [];
+      },
+      async unsubscribes(){
+        const {data, error} = await sb.from('email_unsubscribes').select('email, created_at').eq('company_id', S.company.id).order('created_at', {ascending:false}).limit(10000);
+        if (error) throw fail(error);
+        return data || [];
+      },
+      async disconnect(){ const {error} = await sb.rpc('email_disconnect', {cid:S.company.id}); if (error) throw fail(error); }
+    };
+  },
   operator(){
     return {
       async status(){

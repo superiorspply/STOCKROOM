@@ -790,6 +790,7 @@ function subscribe(){
   if (state.isAdmin) refreshStockx();
   refreshUps();
   state.db.doc('settings/ups').onSnapshot(d=>{ state.upsSettings = d.exists ? (d.data()||{}) : {}; }, ()=>{});
+  state.db.collection('shipments').onSnapshot(snap=>{ state.shipments = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); if (state.tab==='ups' && host && !document.querySelector('#modalRoot .sheet')) renderList(); }, ()=>{ state.shipments = []; });
   state.db.collection('employees').onSnapshot(snap=>{ state.employees = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.employees = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{ state.loaded.employees = true; });
   state.db.collection('shifts').onSnapshot(snap=>{ state.shifts = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.shifts = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{});
   if (state.isAdmin) state.db.collection('livelog').onSnapshot(snap=>{
@@ -849,7 +850,7 @@ function openSheet(title, body, opts){
   back.append(sheet); $('#modalRoot').append(back); document.body.classList.add('locked');
   if (!(opts && opts.noFocus)){ const f = sheet.querySelector('input:not([type=checkbox]),select,textarea'); if (f) f.focus(); }
 }
-function closeSheet(){ if (onSheetClose){ const f = onSheetClose; onSheetClose = null; try { f(); } catch(e){} } $('#modalRoot').replaceChildren(); document.body.classList.remove('locked'); }
+function closeSheet(){ if (onSheetClose){ const f = onSheetClose; onSheetClose = null; try { f(); } catch(e){} } $('#modalRoot').replaceChildren(); document.body.classList.remove('locked'); if (state.tab==='ups' && host) setTimeout(()=>{ if (state.tab==='ups' && !document.querySelector('#modalRoot .sheet')) renderList(); }, 0); }
 // The mouse wheel scrolls the page instead of changing a number box (quantity, price) under the cursor.
 document.addEventListener('wheel', e=>{ const t = e.target; if (t instanceof HTMLInputElement && t.type==='number' && document.activeElement===t) t.blur(); }, {passive:true});
 document.addEventListener('keydown', e=>{ if (e.key==='Escape') closeSheet(); });
@@ -1844,12 +1845,15 @@ function upsAddrProblem(a, who){
   if (!/^\d{5}(-?\d{4})?$/.test(a.zip)) return 'Add a 5-digit ZIP for the '+who+' address.';
   return '';
 }
-function upsPkgFields(p){
+function upsPkgFields(p, noCount){
   p = p || {};
   const mk = (v, l) => h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',value:v ? String(v) : '',placeholder:l==='w' ? '1' : 'Optional'});
   const f = {weight:mk(p.weight,'w'), length:mk(p.length), width:mk(p.width), height:mk(p.height)};
-  return {el:h('div',{}, h('div',{class:'grid2'}, field('Weight (lb)', f.weight), field('Length (in)', f.length)), h('div',{class:'grid2'}, field('Width (in)', f.width), field('Height (in)', f.height))),
-    get(){ const o = {weight:round2(num(f.weight.value))}; for (const k of ['length','width','height']) if (num(f[k].value)>0) o[k] = round2(num(f[k].value)); return o; }};
+  const count = h('input',{type:'number',min:'1',max:'20',step:'1',inputmode:'numeric',value:String(int(p.count)||1)});
+  return {el:h('div',{}, noCount ? null : field('Boxes', count, 'Each box gets its own label and tracking number. All boxes use the size and weight below.'),
+      h('div',{class:'grid2'}, field(noCount ? 'Weight (lb)' : 'Weight per box (lb)', f.weight), field('Length (in)', f.length)), h('div',{class:'grid2'}, field('Width (in)', f.width), field('Height (in)', f.height))),
+    get(){ const o = {weight:round2(num(f.weight.value))}; for (const k of ['length','width','height']) if (num(f[k].value)>0) o[k] = round2(num(f[k].value));
+      if (!noCount) o.count = Math.min(20, Math.max(1, int(count.value)||1)); return o; }};
 }
 const upsFrom = () => { const f = state.upsSettings && state.upsSettings.from; return f && f.line1 ? f : null; };
 
@@ -1894,7 +1898,7 @@ function openUpsSettings(back){
   // Ship-from address, default package and service (settings/ups).
   const cfg = state.upsSettings || {};
   const from = upsAddrFields(cfg.from || Object.assign(parseAddress(state.business), {name:BRAND()}));
-  const pkg = upsPkgFields(cfg.pkg || {weight:1});
+  const pkg = upsPkgFields(cfg.pkg || {weight:1}, true);
   const svc = h('select',{}, UPS_SERVICES.map(([c,l])=>h('option',{value:c},l))); svc.value = cfg.service || '03';
   const fmsg = h('p',{class:'err'});
   const fsave = h('button',{class:'btn',type:'button'},'Save ship-from');
@@ -1925,67 +1929,68 @@ function openUpsSettings(back){
 
 // Labels just bought (or fetched once) stay here, so Download works straight away.
 const upsLabelCache = {};
-async function upsLabelPdf(b64, format){
+// One 4x6 page per label. Each L is {label (base64), format}.
+async function upsLabelPdf(list){
   const J = window.jspdf && window.jspdf.jsPDF; if (!J) throw new Error('nolib');
-  const img = await new Promise((res,rej)=>{ const i = new Image(); i.onload = ()=>res(i); i.onerror = rej; i.src = 'data:image/'+String(format||'gif').toLowerCase()+';base64,'+b64; });
-  // UPS sends the 4x6 label lying on its side; stand it up so it prints portrait.
-  const land = img.width > img.height;
-  const c = document.createElement('canvas'); c.width = land ? img.height : img.width; c.height = land ? img.width : img.height;
-  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
-  if (land){ g.translate(c.width, 0); g.rotate(Math.PI/2); }
-  g.drawImage(img, 0, 0);
   const doc = new J({unit:'in', format:[4,6], orientation:'portrait'});
-  const r = Math.min(4/c.width, 6/c.height), w = c.width*r, hh = c.height*r;
-  doc.addImage(c.toDataURL('image/png'), 'PNG', (4-w)/2, (6-hh)/2, w, hh);
+  for (let n=0; n<list.length; n++){
+    const L = list[n];
+    const img = await new Promise((res,rej)=>{ const i = new Image(); i.onload = ()=>res(i); i.onerror = rej; i.src = 'data:image/'+String(L.format||'gif').toLowerCase()+';base64,'+L.label; });
+    // UPS sends the 4x6 label lying on its side; stand it up so it prints portrait.
+    const land = img.width > img.height;
+    const c = document.createElement('canvas'); c.width = land ? img.height : img.width; c.height = land ? img.width : img.height;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
+    if (land){ g.translate(c.width, 0); g.rotate(Math.PI/2); }
+    g.drawImage(img, 0, 0);
+    if (n) doc.addPage([4,6], 'portrait');
+    const r = Math.min(4/c.width, 6/c.height), w = c.width*r, hh = c.height*r;
+    doc.addImage(c.toDataURL('image/png'), 'PNG', (4-w)/2, (6-hh)/2, w, hh);
+  }
   return doc.output('blob');
 }
-async function downloadUpsLabel(id, tracking){
+// ids: one label id, or every box's label id; all go into one PDF, a page per box.
+async function downloadUpsLabel(ids, tracking){
   if (!state.dl){ toast('Saving files is not available in this view.'); return; }
+  ids = [].concat(ids).filter(Boolean);
   try {
-    let L = upsLabelCache[id];
-    if (!L){ L = await (await window.claude.use('ups')).label(id); if (!L) throw new Error('That label could not be found.'); upsLabelCache[id] = L; }
-    await state.dl.save({filename:'UPS-label-'+(L.tracking||tracking)+'.pdf', data:await upsLabelPdf(L.label, L.format)});
+    const list = [];
+    for (const id of ids){
+      let L = upsLabelCache[id];
+      if (!L){ L = await (await window.claude.use('ups')).label(id); if (!L) throw new Error('That label could not be found.'); upsLabelCache[id] = L; }
+      list.push(L);
+    }
+    await state.dl.save({filename:'UPS-label-'+(list[0].tracking||tracking)+(list.length>1 ? '-'+list.length+'-boxes' : '')+'.pdf', data:await upsLabelPdf(list)});
   } catch(e){ if (!(e && e.code==='declined')) toast(e && e.message==='nolib' ? 'Could not make the PDF here.' : upsMsg(e)); }
 }
+const boxIds = (x, first) => (Array.isArray(x.boxes) && x.boxes.length ? x.boxes.map(b=>b.id) : [first]);
+const boxNote = x => (Array.isArray(x.boxes) && x.boxes.length>1 ? x.boxes.length+' boxes: '+x.boxes.map(b=>b.tracking).join(', ') : '');
 // Until the snapshot comes back, the sheet works from the change just saved.
 function localMeta(key, patch){ const m = state.invoices.find(x=>x.id===key); if (m) Object.assign(m, patch); else state.invoices.push(Object.assign({id:key}, patch)); }
 
-function openUpsLabel(key, another){
-  const m = invMeta(key);
-  if (m.upsLabelId && !another) return showUpsLabel(key);
-  const inv = baseInvoice(key); const cfg = state.upsSettings || {};
-  const first = invoiceSales(key)[0] || {};
-  const cust = first.customerId ? state.customers.find(c=>c.id===first.customerId) : null;
-  const addrs = cust ? addrList(cust) : [];
-  const toFor = a => { const p = parseAddress(a ? a.text : ''); p.name = inv.name; p.phone = p.phone || inv.phone || ''; p.email = inv.email || ''; return p; };
-  const pickA = addrs[Math.min(int(m.addrIdx), Math.max(0, addrs.length-1))] || null;
-  const start = toFor(pickA); start.residential = !start.company;
-  const to = upsAddrFields(start);
-  const addrSel = addrs.length>1 ? h('select',{}, addrs.map((a,n)=>h('option',{value:String(n)}, (a.label ? a.label+': ' : '')+a.text.replace(/\s*\n\s*/g,', ')))) : null;
-  if (addrSel){ addrSel.value = String(addrs.indexOf(pickA)); addrSel.addEventListener('change', ()=>{ const a = toFor(addrs[int(addrSel.value)]); a.residential = !a.company; to.set(a); clearRates(); }); }
-  const pkg = upsPkgFields(cfg.pkg || {weight:1});
+// Reads the ship-from (settings), a ship-to form and a package form; {bad} when something is missing.
+function upsRead(to, pkg){
+  const from = upsFrom(); if (!from) return {bad:state.isAdmin ? 'Add your ship-from address in UPS shipping settings first.' : 'Ask the owner to add the ship-from address in UPS shipping settings.'};
+  const a = to.get(), p = pkg.get();
+  const bad = upsAddrProblem(a, 'ship-to') || (!a.name && !a.company ? 'Add a name for the ship-to address.' : '') || (!(p.weight>0) ? 'Add the package weight.' : '');
+  return bad ? {bad} : {from, to:a, pkg:p};
+}
+// Get rates, pick a service, confirm and buy. onBuy(q, pick) does the buying and what follows.
+function upsRatesBuy(o){
   const ratesBox = h('div',{}); const err = h('p',{class:'err'});
-  const charge = h('input',{type:'checkbox'});
   const getBtn = h('button',{class:'btn primary',type:'button'},'Get rates');
   const buyBtn = h('button',{class:'btn primary',type:'button',hidden:true},'Buy label');
   const confirmBox = h('div',{});
   let rates = [], pick = null;
   const testMode = !!(state.ups && state.ups.testMode);
-  function clearRates(){ rates = []; pick = null; ratesBox.replaceChildren(); buyBtn.hidden = true; confirmBox.replaceChildren(); getBtn.classList.add('primary'); }
+  function clear(){ rates = []; pick = null; ratesBox.replaceChildren(); buyBtn.hidden = true; confirmBox.replaceChildren(); getBtn.classList.add('primary'); }
   const drawBuy = ()=>{ buyBtn.hidden = !pick; buyBtn.textContent = pick ? 'Buy label · '+money(pick.total) : 'Buy label'; confirmBox.replaceChildren(); };
-  const read = ()=>{
-    const from = upsFrom(); if (!from) return {bad:state.isAdmin ? 'Add your ship-from address in UPS shipping settings first.' : 'Ask the owner to add the ship-from address in UPS shipping settings.'};
-    const a = to.get(), p = pkg.get();
-    const bad = upsAddrProblem(a, 'ship-to') || (!a.name && !a.company ? 'Add a name for the ship-to address.' : '') || (!(p.weight>0) ? 'Add the package weight.' : '');
-    return bad ? {bad} : {from, to:a, pkg:p};
-  };
   getBtn.addEventListener('click', async ()=>{
-    err.textContent = ''; const q = read(); if (q.bad){ err.textContent = q.bad; return; }
-    getBtn.disabled = true; getBtn.textContent = 'Getting rates…'; clearRates();
+    err.textContent = ''; const q = o.read(); if (q.bad){ err.textContent = q.bad; return; }
+    getBtn.disabled = true; getBtn.textContent = 'Getting rates…'; clear();
     try {
       rates = await (await window.claude.use('ups')).rates(q);
       if (!rates.length) err.textContent = 'UPS has no services for this address.';
-      pick = rates.find(r=>r.code===(cfg.service||'03')) || rates[0] || null;
+      pick = rates.find(r=>r.code===(o.service||'03')) || rates[0] || null;
       ratesBox.replaceChildren(h('div',{class:'hh',style:'margin:6px 0 4px'},'Pick a service'), ...rates.map(r=>{
         const rb = h('input',{type:'radio',name:'upsrate',value:r.code,checked:pick===r});
         rb.addEventListener('change', ()=>{ pick = r; drawBuy(); });
@@ -2006,25 +2011,49 @@ function openUpsLabel(key, another){
       testMode ? h('span',{class:'badge b-q'},'Test mode') : null,
       h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>confirmBox.replaceChildren()},'Not yet'), yes)));
     yes.addEventListener('click', async ()=>{
-      err.textContent = ''; const q = read(); if (q.bad){ err.textContent = q.bad; return; }
+      err.textContent = ''; const q = o.read(); if (q.bad){ err.textContent = q.bad; return; }
       yes.disabled = true; yes.textContent = 'Buying…';
-      try {
-        const r = await (await window.claude.use('ups')).buy({invoiceKey:key, invoiceNo:inv.no, from:q.from, to:q.to, pkg:q.pkg, service:pick.code});
-        upsLabelCache[r.id] = {id:r.id, tracking:r.tracking, format:r.format, label:r.label};
-        const now = nowIso(), cost = round2(num(r.cost));
-        const patch = {carrier:'UPS', tracking:r.tracking, shipStatus:'shipped', shippedAt:now, upsLabelId:r.id, labelCost:cost, labelService:r.service_name||upsName(r.service||pick.code),
-          labelTest:!!r.test_mode, labelCharged:charge.checked, trackStatus:'Label created', trackCode:'M', delivered:false, trackEta:'', trackedAt:''};
-        if (!m.packedAt) patch.packedAt = now;
-        if (charge.checked) patch.shipping = cost;
-        localMeta(key, patch);
-        await write(()=>saveInvoiceMeta(key, patch));
-        toast('UPS label bought · '+r.tracking);
-        showUpsLabel(key);
-      } catch(e){ err.textContent = upsMsg(e); yes.disabled = false; yes.textContent = 'Yes, buy it'; }
+      try { await o.onBuy(q, pick); }
+      catch(e){ err.textContent = upsMsg(e); yes.disabled = false; yes.textContent = 'Yes, buy it'; }
     });
   });
-  for (const el of to.el.querySelectorAll('input')) el.addEventListener('change', ()=>{ if (rates.length) clearRates(); });
-  for (const el of pkg.el.querySelectorAll('input')) el.addEventListener('change', ()=>{ if (rates.length) clearRates(); });
+  for (const el of o.to.el.querySelectorAll('input')) el.addEventListener('change', ()=>{ if (rates.length) clear(); });
+  for (const el of o.pkg.el.querySelectorAll('input')) el.addEventListener('change', ()=>{ if (rates.length) clear(); });
+  return {getBtn, ratesBox, confirmBox, buyBtn, err, clear};
+}
+
+function openUpsLabel(key, another){
+  const m = invMeta(key);
+  if (m.upsLabelId && !another) return showUpsLabel(key);
+  const inv = baseInvoice(key); const cfg = state.upsSettings || {};
+  const first = invoiceSales(key)[0] || {};
+  const cust = first.customerId ? state.customers.find(c=>c.id===first.customerId) : null;
+  const addrs = cust ? addrList(cust) : [];
+  const toFor = a => { const p = parseAddress(a ? a.text : ''); p.name = inv.name; p.phone = p.phone || inv.phone || ''; p.email = inv.email || ''; return p; };
+  const pickA = addrs[Math.min(int(m.addrIdx), Math.max(0, addrs.length-1))] || null;
+  const start = toFor(pickA); start.residential = !start.company;
+  const to = upsAddrFields(start);
+  const addrSel = addrs.length>1 ? h('select',{}, addrs.map((a,n)=>h('option',{value:String(n)}, (a.label ? a.label+': ' : '')+a.text.replace(/\s*\n\s*/g,', ')))) : null;
+  if (addrSel){ addrSel.value = String(addrs.indexOf(pickA)); addrSel.addEventListener('change', ()=>{ const a = toFor(addrs[int(addrSel.value)]); a.residential = !a.company; to.set(a); clearRates(); }); }
+  const pkg = upsPkgFields(cfg.pkg || {weight:1});
+  const charge = h('input',{type:'checkbox'});
+  const testMode = !!(state.ups && state.ups.testMode);
+  const read = ()=>upsRead(to, pkg);
+  const ui = upsRatesBuy({read, to, pkg, service:cfg.service, onBuy:async (q, pick)=>{
+    const r = await (await window.claude.use('ups')).buy({invoiceKey:key, invoiceNo:inv.no, from:q.from, to:q.to, pkg:q.pkg, service:pick.code});
+    for (const b of (r.boxes && r.boxes.length ? r.boxes : [r])) upsLabelCache[b.id] = {id:b.id, tracking:b.tracking, format:b.format, label:b.label};
+    const boxes = (r.boxes && r.boxes.length ? r.boxes : [r]).map(b=>({id:b.id, tracking:b.tracking}));
+    const now = nowIso(), cost = round2(num(r.cost));
+    const patch = {carrier:'UPS', tracking:r.tracking, shipStatus:'shipped', shippedAt:now, upsLabelId:r.id, labelCost:cost, labelService:r.service_name||upsName(r.service||pick.code),
+      labelTest:!!r.test_mode, labelCharged:charge.checked, boxes, trackStatus:'Label created', trackCode:'M', delivered:false, trackEta:'', trackedAt:''};
+    if (!m.packedAt) patch.packedAt = now;
+    if (charge.checked) patch.shipping = cost;
+    localMeta(key, patch);
+    await write(()=>saveInvoiceMeta(key, patch));
+    toast('UPS label bought · '+r.tracking);
+    showUpsLabel(key);
+  }});
+  const {getBtn, ratesBox, confirmBox, buyBtn, err} = ui, clearRates = ui.clear;
   const from = upsFrom();
   openSheet('UPS label', h('div',{},
     h('p',{style:'margin:0 0 10px'}, h('span',{class:'sku'}, inv.no), ' ', inv.name, testMode ? h('span',{class:'badge b-q',style:'margin-left:8px'},'Test mode') : null),
@@ -2045,7 +2074,7 @@ function showUpsLabel(key){
   voidBtn.addEventListener('click', ()=>confirmSheet('Void UPS label', 'Void the label '+m.tracking+'? Do this only if the parcel has not been handed to UPS. The order goes back to Packed.', 'Void label', async ()=>{
     try { await (await window.claude.use('ups')).void(m.upsLabelId); }
     catch(e){ toast(upsMsg(e)); return false; }
-    const patch = {upsLabelId:'', tracking:'', shipStatus:'packed', shippedAt:null, trackStatus:'', trackCode:'', delivered:false, trackEta:'', trackedAt:'', labelCost:0, labelService:'', labelCharged:false, labelTest:false};
+    const patch = {upsLabelId:'', tracking:'', shipStatus:'packed', shippedAt:null, trackStatus:'', trackCode:'', delivered:false, trackEta:'', trackedAt:'', labelCost:0, labelService:'', labelCharged:false, labelTest:false, boxes:[]};
     if (m.labelCharged) patch.shipping = Math.max(0, round2(num(m.shipping)-num(m.labelCost)));
     localMeta(key, patch);
     const ok = await write(()=>saveInvoiceMeta(key, patch));
@@ -2057,11 +2086,12 @@ function showUpsLabel(key){
     h('div',{class:'paybox upslabel'},
       h('div',{class:'hint'}, m.labelService || 'UPS'),
       h('div',{style:'font-family:var(--fn);font-size:22px;letter-spacing:.02em;margin:4px 0;overflow-wrap:anywhere'}, m.tracking),
+      boxNote(m) ? h('div',{class:'hint'}, boxNote(m)) : null,
       h('div',{}, (m.delivered ? 'Delivered' : 'Shipped')+(num(m.labelCost)>0 ? ' · label '+money(m.labelCost)+(m.labelCharged ? ', charged to the customer' : '') : '')),
       t.trackStatus ? h('div',{style:'font-weight:600;margin-top:4px'}, t.trackStatus) : null,
       t.trackUrl ? h('a',{class:'lnk',href:t.trackUrl,target:'_blank',rel:'noopener noreferrer',style:'display:inline-block;margin-top:6px'},'Track package') : null),
     h('div',{class:'foot',style:'flex-direction:column'},
-      h('button',{class:'btn primary',type:'button',onclick:()=>downloadUpsLabel(m.upsLabelId, m.tracking)},'Download label'),
+      h('button',{class:'btn primary',type:'button',onclick:()=>downloadUpsLabel(boxIds(m, m.upsLabelId), m.tracking)}, Array.isArray(m.boxes) && m.boxes.length>1 ? 'Download all '+m.boxes.length+' labels' : 'Download label'),
       h('button',{class:'btn',type:'button',onclick:()=>openTrackText(key)},'Text tracking'),
       h('button',{class:'btn',type:'button',onclick:()=>openUpsLabel(key, true)},'Buy another'),
       h('button',{class:'btn',type:'button',onclick:closeSheet},'Close')),
@@ -2105,7 +2135,7 @@ function renderUpsTab(){
     h('div',{class:'hh',style:'margin:0 0 4px'}, ready ? 'UPS is ready' : state.ups ? 'UPS is not set up yet' : 'Checking UPS…'),
     ready ? h('p',{class:'hint',style:'margin:0 0 10px'}, 'Account '+(st.accountHint||'')+(st.testMode ? ' · Test mode: labels are not real' : '')+(upsFrom() ? ' · ships from '+upsFrom().city+', '+upsFrom().state : ' · add your ship-from address in the settings'))
       : h('p',{class:'hint',style:'margin:0 0 10px'}, 'Buy UPS labels right from an order: the tracking number is saved, the order is marked shipped, and customers see tracking on their invoice and in the order portal. '+(state.isAdmin ? 'To start, get a Client ID and Client Secret from developer.ups.com (an app with Rating, Shipping and Tracking) and your 6-character UPS account number, then tap Set up UPS.' : 'An owner or admin sets it up.')),
-    setBtn));
+    h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'}, ready && state.canWrite ? h('button',{class:'btn primary',type:'button',onclick:()=>openUpsShip()},'+ New label') : null, setBtn)));
   if (!state.loaded.sales || !state.loaded.invoices){ host.append(h('p',{class:'empty'},'Loading orders…')); return; }
   const all = allInvoices();
   const shipped = all.filter(v=>v.carrier==='UPS' && v.tracking && v.ship==='shipped');
@@ -2126,7 +2156,22 @@ function renderUpsTab(){
       h('button',{class:'btn',type:'button',onclick:()=>openInvoice(v.key)},'Invoice')],
       h('div',{class:'meta'}, h('span',{class:'badge '+(v.ship==='packed'?'b-q':'b-out')}, shipLabel(v.ship)))))));
   if (waiting.length>30) host.append(h('p',{class:'hint',style:'margin:4px 2px'}, 'Showing the newest 30. The rest are under Orders.'));
-  host.append(h('div',{class:'hh',style:'margin:14px 2px 6px'}, 'Shipped with UPS'));
+  const others = (state.shipments||[]).slice().sort((a,b)=>String(b.at||'').localeCompare(String(a.at||'')));
+  refreshShipTracking(others.filter(x=>!x.voided && !x.delivered).map(x=>x.id)).then(n=>{ if (n && state.tab==='ups' && !document.querySelector('#modalRoot .sheet')) renderList(); });
+  host.append(h('div',{class:'hh',style:'margin:14px 2px 6px'}, 'Labels to anyone'));
+  if (!others.length) host.append(h('p',{class:'empty'}, ready ? 'Labels you buy with + New label show here. They don\'t need an invoice.' : 'Once UPS is set up, + New label ships to any address, no invoice needed.'));
+  else host.append(h('div',{}, others.slice(0, 50).map(x=>{ const a = x.to || {};
+    return h('div',{class:'row'},
+      h('div',{class:'r1'},
+        h('div',{class:'main'}, h('div',{class:'name'}, a.company || a.name || 'Label'),
+          h('div',{class:'meta'}, x.ref ? h('span',{class:'sku'}, x.ref) : null, h('span',{}, fmtDate(x.at)), h('span',{}, [a.city, a.state].filter(Boolean).join(', '))),
+          h('div',{class:'meta'}, h('span',{class:'badge '+(x.voided?'b-bad':x.delivered?'b-in':'b-q')}, x.voided ? 'Voided' : x.delivered ? 'Delivered' : 'On the way'), h('span',{}, x.tracking), x.trackStatus && !x.voided ? h('span',{}, x.trackStatus) : null, x.test ? h('span',{class:'badge b-q'},'Test') : null)),
+        h('div',{class:'qty'}, h('b',{style:'font-size:17px'}, money(x.cost||0)))),
+      h('div',{class:'acts'},
+        !x.voided ? h('a',{class:'btn',href:trackUrl('UPS', x.tracking),target:'_blank',rel:'noopener noreferrer',style:'text-decoration:none;text-align:center'},'Track') : null,
+        h('button',{class:'btn',type:'button',onclick:()=>showUpsShip(x.id)},'Label'),
+        !x.voided ? h('button',{class:'btn',type:'button',onclick:()=>openShipText(x.id)},'Text tracking') : null)); })));
+  host.append(h('div',{class:'hh',style:'margin:14px 2px 6px'}, 'Invoices shipped with UPS'));
   if (!shipped.length) host.append(h('p',{class:'empty'}, 'No UPS shipments yet.'));
   else host.append(h('div',{}, shipped.slice(0, 50).map(v=>{ const m = invMeta(v.key), url = trackUrl('UPS', v.tracking);
     return row(v, [
@@ -2134,6 +2179,117 @@ function renderUpsTab(){
       m.upsLabelId ? h('button',{class:'btn',type:'button',onclick:()=>openUpsLabel(v.key)},'Label') : null,
       h('button',{class:'btn',type:'button',onclick:()=>openTrackText(v.key)},'Text tracking')],
       h('div',{class:'meta'}, h('span',{class:'badge '+(v.delivered?'b-in':'b-q')}, v.delivered ? 'Delivered' : 'On the way'), h('span',{}, v.tracking), m.trackStatus ? h('span',{}, m.trackStatus) : null)); })));
+}
+/* ---------- UPS labels for anyone (not tied to an invoice) ----------
+   shipments/<label id>: {to (address), pkg, ref, tracking, labelId, service, cost, test, at, voided, trackStatus, trackCode,
+   delivered, trackEta, trackedAt}. The label itself is the ups_labels row (invoice_key '') with the same id. */
+const shipOne = id => (state.shipments||[]).find(x=>x.id===id) || null;
+function openUpsShip(prefill){
+  const cfg = state.upsSettings || {};
+  const start = Object.assign({residential:true}, prefill && prefill.to || {});
+  const to = upsAddrFields(start);
+  const pkg = upsPkgFields(prefill && prefill.pkg || cfg.pkg || {weight:1});
+  const ref = h('input',{type:'text',value:prefill && prefill.ref || '',placeholder:'Optional, for example who or what it is',autocomplete:'off',maxlength:'35'});
+  const custs = (state.customers||[]).filter(c=>addrList(c).length).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+  const custSel = custs.length ? h('select',{}, h('option',{value:''},'Type an address below, or pick a customer'),
+    custs.flatMap(c=>addrList(c).map((a,n)=>h('option',{value:c.id+'|'+n}, (c.name||'Customer')+' · '+a.text.replace(/\s*\n\s*/g,', '))))) : null;
+  const testMode = !!(state.ups && state.ups.testMode);
+  const ui = upsRatesBuy({read:()=>upsRead(to, pkg), to, pkg, service:cfg.service, onBuy:async (q, pick)=>{
+    const r = await (await window.claude.use('ups')).buy({invoiceKey:'', invoiceNo:ref.value.trim(), from:q.from, to:q.to, pkg:q.pkg, service:pick.code});
+    for (const b of (r.boxes && r.boxes.length ? r.boxes : [r])) upsLabelCache[b.id] = {id:b.id, tracking:b.tracking, format:b.format, label:b.label};
+    const boxes = (r.boxes && r.boxes.length ? r.boxes : [r]).map(b=>({id:b.id, tracking:b.tracking}));
+    const doc = {to:q.to, pkg:q.pkg, ref:ref.value.trim(), tracking:r.tracking, labelId:r.id, service:r.service_name||upsName(r.service||pick.code),
+      cost:round2(num(r.cost)), boxes, test:!!r.test_mode, at:nowIso(), voided:false, trackStatus:'Label created', trackCode:'M', delivered:false, trackEta:'', trackedAt:''};
+    state.shipments = (state.shipments||[]).filter(x=>x.id!==r.id).concat([Object.assign({id:r.id}, doc)]);
+    await write(()=>state.db.doc('shipments/'+r.id).set(doc));
+    toast('UPS label bought · '+r.tracking);
+    showUpsShip(r.id);
+  }});
+  if (custSel) custSel.addEventListener('change', ()=>{
+    const [cid, n] = custSel.value.split('|'); const c = custs.find(x=>x.id===cid); if (!c) return;
+    const a = parseAddress(addrList(c)[int(n)].text); a.name = c.name||''; a.phone = a.phone || c.phone || ''; a.email = c.email || ''; a.residential = !a.company;
+    to.set(a); ui.clear();
+  });
+  const from = upsFrom();
+  openSheet('New UPS label', h('div',{},
+    h('p',{class:'hint',style:'margin:0 0 10px'}, 'Ship anything to anyone: it doesn\'t need an invoice.', testMode ? h('span',{class:'badge b-q',style:'margin-left:8px'},'Test mode') : null),
+    from ? h('p',{class:'hint',style:'margin:0 0 10px'}, 'From: '+[from.company||from.name, from.line1, from.city+', '+from.state+' '+from.zip].filter(Boolean).join(', ')) :
+      h('div',{class:'paybox'}, h('p',{style:'margin:0 0 8px'},'Add your ship-from address before buying labels.'), state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openUpsShip())},'UPS shipping settings') : null),
+    h('div',{class:'hh'},'Ship to'),
+    custSel ? field('Saved customer', custSel) : null,
+    to.el,
+    h('div',{class:'hh'},'Package'), pkg.el,
+    field('Reference', ref, 'Printed on the label and shown in your list.'),
+    ui.err, ui.getBtn, ui.ratesBox, ui.confirmBox,
+    h('div',{class:'stickyfoot'}, h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:closeSheet},'Close'), ui.buyBtn))), {noFocus:true});
+}
+function shipTrackMessage(x){
+  const first = String(x.to && x.to.name || '').trim().split(/\s+/)[0] || 'there';
+  return `Hi ${first}, your package from ${BRAND()} has shipped with UPS. Track it here: ${trackUrl('UPS', x.tracking)}`;
+}
+function openShipText(id){
+  const x = shipOne(id); if (!x) return;
+  const msg = h('textarea',{style:'min-height:110px'}); msg.value = shipTrackMessage(x);
+  const phone = String(x.to && x.to.phone || '').replace(/[^\d+]/g,'');
+  const smsA = phone ? h('a',{class:'btn primary',style:'text-align:center;text-decoration:none'},'Open in Messages') : null;
+  const sync = ()=>{ if (smsA) smsA.href = 'sms:'+phone+'?&body='+encodeURIComponent(msg.value); };
+  msg.addEventListener('input', sync); sync();
+  const copy = h('button',{class:smsA ? 'btn' : 'btn primary',type:'button',onclick:async()=>{
+    try { await navigator.clipboard.writeText(msg.value); toast('Message copied'); }
+    catch(e){ msg.select(); try { document.execCommand('copy'); toast('Message copied'); } catch(e2){ toast('Press and hold the text to copy it.'); } }
+  }},'Copy message');
+  openSheet('Text tracking', h('div',{}, field('Message', msg), h('div',{class:'foot',style:'flex-direction:column'}, smsA, copy)), {noFocus:true});
+}
+function showUpsShip(id){
+  const x = shipOne(id); if (!x){ toast('That label was not found.'); return; }
+  const a = x.to || {};
+  const voidBtn = h('button',{class:'linkdanger',type:'button'},'Void label');
+  voidBtn.addEventListener('click', ()=>confirmSheet('Void UPS label', 'Void the label '+x.tracking+'? Do this only if the parcel has not been handed to UPS.', 'Void label', async ()=>{
+    try { await (await window.claude.use('ups')).void(x.labelId||x.id); }
+    catch(e){ toast(upsMsg(e)); return false; }
+    Object.assign(x, {voided:true});
+    const ok = await write(()=>state.db.doc('shipments/'+x.id).update({voided:true, voidedAt:nowIso()}));
+    if (ok) toast('Label voided');
+    return ok;
+  }));
+  const url = trackUrl('UPS', x.tracking);
+  openSheet('UPS label', h('div',{},
+    h('p',{style:'margin:0 0 10px'}, h('b',{}, a.company || a.name || 'Label'), x.ref ? h('span',{class:'hint'},' · '+x.ref) : null,
+      x.test ? h('span',{class:'badge b-q',style:'margin-left:8px'},'Test label (not real)') : null, x.voided ? h('span',{class:'badge b-bad',style:'margin-left:8px'},'Voided') : null),
+    h('div',{class:'paybox upslabel'},
+      h('div',{class:'hint'}, x.service || 'UPS'),
+      h('div',{style:'font-family:var(--fn);font-size:22px;letter-spacing:.02em;margin:4px 0;overflow-wrap:anywhere'}, x.tracking),
+      boxNote(x) ? h('div',{class:'hint'}, boxNote(x)) : null,
+      h('div',{class:'hint'}, [a.line1, a.line2, (a.city||'')+', '+(a.state||'')+' '+(a.zip||'')].filter(Boolean).join(', ')),
+      h('div',{style:'margin-top:4px'}, (num(x.cost)>0 ? 'Label '+money(x.cost) : '')+(x.at ? ' · bought '+fmtDate(x.at) : '')),
+      x.trackStatus && !x.voided ? h('div',{style:'font-weight:600;margin-top:4px'}, x.trackStatus) : null,
+      !x.voided ? h('a',{class:'lnk',href:url,target:'_blank',rel:'noopener noreferrer',style:'display:inline-block;margin-top:6px'},'Track package') : null),
+    h('div',{class:'foot',style:'flex-direction:column'},
+      !x.voided ? h('button',{class:'btn primary',type:'button',onclick:()=>downloadUpsLabel(boxIds(x, x.labelId||x.id), x.tracking)}, Array.isArray(x.boxes) && x.boxes.length>1 ? 'Download all '+x.boxes.length+' labels' : 'Download label') : null,
+      !x.voided ? h('button',{class:'btn',type:'button',onclick:()=>openShipText(x.id)},'Text tracking') : null,
+      h('button',{class:'btn',type:'button',onclick:()=>openUpsShip({to:x.to, pkg:x.pkg, ref:x.ref})},'Ship to this address again'),
+      h('button',{class:'btn',type:'button',onclick:closeSheet},'Close')),
+    h('p',{class:'hint',style:'margin-top:10px'},'The label is a 4 × 6 PDF for a label printer. Print it at 100% (actual size).'),
+    !x.voided ? h('div',{style:'text-align:center'}, voidBtn) : null), {noFocus:true});
+  refreshShipTracking([x.id]).then(n=>{ if (n && document.querySelector('.sheet .upslabel')) showUpsShip(x.id); });
+}
+const shipBusy = new Set(), shipFailed = {};
+async function refreshShipTracking(ids){
+  if (!canUps() || !state.db) return 0;
+  const due = ids.map(shipOne).filter(x=>x && !x.voided && !shipBusy.has(x.id) && !(Date.now()-(shipFailed[x.id]||0) < 10*60*1000)
+    && upsTrackDue({carrier:'UPS', tracking:x.tracking, shipStatus:'shipped', delivered:x.delivered, trackedAt:x.trackedAt})).slice(0, 10);
+  if (!due.length) return 0;
+  due.forEach(x=>shipBusy.add(x.id));
+  let n = 0;
+  try {
+    const ups = await window.claude.use('ups');
+    for (const x of due){
+      try { const patch = trackPatch(await ups.track(x.tracking)); Object.assign(x, patch); await state.db.doc('shipments/'+x.id).update(patch); n++; }
+      catch(e){ shipFailed[x.id] = Date.now(); }
+    }
+  } catch(e){}
+  finally { due.forEach(x=>shipBusy.delete(x.id)); }
+  return n;
 }
 function openTrackText(key){
   const d = baseInvoice(key); const m = invMeta(key);

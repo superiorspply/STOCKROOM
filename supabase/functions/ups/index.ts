@@ -41,7 +41,7 @@ const transId = () => crypto.randomUUID().replace(/-/g, "");
 // ---------- checking what the app sends ----------
 type Addr = { name: string; company: string; phone: string; email: string; line1: string; line2: string;
   city: string; state: string; zip: string; country: string; residential: boolean };
-type Pkg = { weight: number; length: number; width: number; height: number };
+type Pkg = { weight: number; length: number; width: number; height: number; count: number };
 
 function address(v: unknown, who: "from" | "to"): Addr {
   const a = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
@@ -71,8 +71,9 @@ function address(v: unknown, who: "from" | "to"): Addr {
 function pkgOf(v: unknown): Pkg {
   const p = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const n = (x: unknown) => Number(x) || 0;
-  const r = { weight: n(p.weight), length: n(p.length), width: n(p.width), height: n(p.height) };
+  const r = { weight: n(p.weight), length: n(p.length), width: n(p.width), height: n(p.height), count: Math.floor(n(p.count)) || 1 };
   if (!(r.weight > 0)) throw new Fail(400, "Enter the package weight in pounds.", "package");
+  if (r.count < 1 || r.count > 20) throw new Fail(400, "Ship 1 to 20 boxes at a time.", "package");
   if ([r.length, r.width, r.height].some((x) => x < 0)) throw new Fail(400, "Package sizes can't be negative.", "package");
   return r;
 }
@@ -96,6 +97,11 @@ function shipTo(a: Addr) {
   const o = party(a);
   if (a.residential) (o.Address as Record<string, unknown>).ResidentialAddressIndicator = "Y";
   return o;
+}
+// One entry per box; every box has the same size and weight. No PackageServiceOptions are ever sent, so a label
+// never carries declared value (UPS insurance) or any other paid package option.
+function upsPackages(p: Pkg, packagingKey: "Packaging" | "PackagingType", ref?: string) {
+  return Array.from({ length: p.count }, () => upsPackage(p, packagingKey, ref));
 }
 function upsPackage(p: Pkg, packagingKey: "Packaging" | "PackagingType", ref?: string) {
   const o: Record<string, unknown> = {
@@ -242,8 +248,8 @@ Deno.serve(async (req) => {
             ShipFrom: party(from), ShipTo: shipTo(to),
             PaymentDetails: { ShipmentCharge: [{ Type: "01", BillShipper: { AccountNumber: link.account_number } }] },
             ShipmentRatingOptions: { NegotiatedRatesIndicator: "Y" },
-            NumOfPieces: "1",
-            Package: upsPackage(pkg, "PackagingType"),
+            NumOfPieces: String(pkg.count),
+            Package: upsPackages(pkg, "PackagingType"),
           },
         },
       });
@@ -277,28 +283,34 @@ Deno.serve(async (req) => {
             PaymentInformation: { ShipmentCharge: [{ Type: "01", BillShipper: { AccountNumber: link.account_number } }] },
             Service: { Code: service, Description: serviceName(service) },
             ShipmentRatingOptions: { NegotiatedRatesIndicator: "Y" },
-            Package: [upsPackage(pkg, "Packaging", invoiceNo || undefined)],
+            Package: upsPackages(pkg, "Packaging", invoiceNo || undefined),
           },
           LabelSpecification: { LabelImageFormat: { Code: "GIF", Description: "GIF" }, HTTPUserAgent: "Mozilla/4.5" },
         },
       });
       if (!r.ok) throw failed(r);
       const res = r.data?.ShipmentResponse?.ShipmentResults || {};
-      const pk = arr(res.PackageResults)[0] as Record<string, any> | undefined;
-      const tracking = String(pk?.TrackingNumber || res.ShipmentIdentificationNumber || "");
-      const label = String(pk?.ShippingLabel?.GraphicImage || "");
-      if (!tracking || !label) throw new Fail(502, "UPS did not send back a label. Check UPS before trying again, so you are not charged twice.", "ups");
+      const pks = arr(res.PackageResults) as Record<string, any>[];
+      const boxes = pks.map((pk) => ({
+        tracking: String(pk?.TrackingNumber || ""), label: String(pk?.ShippingLabel?.GraphicImage || ""),
+        format: String(pk?.ShippingLabel?.ImageFormat?.Code || "GIF").toUpperCase(),
+      })).filter((b) => b.tracking && b.label);
+      if (!boxes.length) throw new Fail(502, "UPS did not send back a label. Check UPS before trying again, so you are not charged twice.", "ups");
       const neg = res.NegotiatedRateCharges?.TotalCharge?.MonetaryValue;
       const cost = money(neg !== undefined && neg !== "" ? neg : res.ShipmentCharges?.TotalCharges?.MonetaryValue);
-      const format = String(pk?.ShippingLabel?.ImageFormat?.Code || "GIF").toUpperCase();
-      const row = {
-        company_id: cid, invoice_key: invoiceKey, tracking, shipment_id: String(res.ShipmentIdentificationNumber || tracking),
-        service, cost, label_format: format, label, ship_to: to, package: pkg, test_mode: link.test_mode, created_by: await me(),
-      };
-      const { data: saved, error } = await admin.from("ups_labels").insert(row).select("id").single();
-      if (error) throw new Fail(500, "The label was bought (tracking " + tracking + ") but could not be saved: " + error.message);
-      return reply(200, { id: saved.id, tracking, shipment_id: row.shipment_id, service, service_name: serviceName(service),
-        cost, format, label, test_mode: link.test_mode });
+      const shipmentId = String(res.ShipmentIdentificationNumber || boxes[0].tracking);
+      const by = await me();
+      // One row per box; the whole shipment's cost is kept on the first box.
+      const rows = boxes.map((b, i) => ({
+        company_id: cid, invoice_key: invoiceKey, tracking: b.tracking, shipment_id: shipmentId, service, cost: i === 0 ? cost : 0,
+        label_format: b.format, label: b.label, ship_to: to, package: pkg, test_mode: link.test_mode, created_by: by,
+      }));
+      const { data: saved, error } = await admin.from("ups_labels").insert(rows).select("id, tracking");
+      if (error) throw new Fail(500, "The label was bought (tracking " + boxes[0].tracking + ") but could not be saved: " + error.message);
+      const idOf = (t: string) => (saved || []).find((x: Record<string, string>) => x.tracking === t)?.id;
+      const all = boxes.map((b) => ({ id: idOf(b.tracking), tracking: b.tracking, format: b.format, label: b.label }));
+      return reply(200, { id: all[0].id, tracking: all[0].tracking, shipment_id: shipmentId, service, service_name: serviceName(service),
+        cost, format: all[0].format, label: all[0].label, boxes: all, test_mode: link.test_mode });
     }
 
     if (body.action === "void") {
@@ -312,7 +324,8 @@ Deno.serve(async (req) => {
       const link = await ready(cid);
       const r = await ups(cid, link, "DELETE", "/api/shipments/" + VERSION + "/void/cancel/" + encodeURIComponent(lab.shipment_id));
       if (!r.ok) throw failed(r);
-      const { error: e2 } = await admin.from("ups_labels").update({ voided_at: new Date().toISOString() }).eq("id", id).eq("company_id", cid);
+      // UPS voids the whole shipment, every box in it.
+      const { error: e2 } = await admin.from("ups_labels").update({ voided_at: new Date().toISOString() }).eq("shipment_id", lab.shipment_id).eq("company_id", cid);
       if (e2) throw new Fail(500, e2.message);
       return reply(200, { ok: true });
     }

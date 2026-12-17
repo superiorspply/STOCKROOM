@@ -2031,10 +2031,10 @@ function openUpsLabel(key, another){
   const addrs = cust ? addrList(cust) : [];
   const toFor = a => { const p = parseAddress(a ? a.text : ''); p.name = inv.name; p.phone = p.phone || inv.phone || ''; p.email = inv.email || ''; return p; };
   const pickA = addrs[Math.min(int(m.addrIdx), Math.max(0, addrs.length-1))] || null;
-  const start = toFor(pickA); start.residential = !start.company;
+  const start = toFor(pickA); start.residential = false;
   const to = upsAddrFields(start);
   const addrSel = addrs.length>1 ? h('select',{}, addrs.map((a,n)=>h('option',{value:String(n)}, (a.label ? a.label+': ' : '')+a.text.replace(/\s*\n\s*/g,', ')))) : null;
-  if (addrSel){ addrSel.value = String(addrs.indexOf(pickA)); addrSel.addEventListener('change', ()=>{ const a = toFor(addrs[int(addrSel.value)]); a.residential = !a.company; to.set(a); clearRates(); }); }
+  if (addrSel){ addrSel.value = String(addrs.indexOf(pickA)); addrSel.addEventListener('change', ()=>{ const a = toFor(addrs[int(addrSel.value)]); a.residential = false; to.set(a); clearRates(); }); }
   const pkg = upsPkgFields(cfg.pkg || {weight:1});
   const charge = h('input',{type:'checkbox'});
   const testMode = !!(state.ups && state.ups.testMode);
@@ -2186,7 +2186,7 @@ function renderUpsTab(){
 const shipOne = id => (state.shipments||[]).find(x=>x.id===id) || null;
 function openUpsShip(prefill){
   const cfg = state.upsSettings || {};
-  const start = Object.assign({residential:true}, prefill && prefill.to || {});
+  const start = Object.assign({}, prefill && prefill.to || {}, {residential:false});
   const to = upsAddrFields(start);
   const pkg = upsPkgFields(prefill && prefill.pkg || cfg.pkg || {weight:1});
   const ref = h('input',{type:'text',value:prefill && prefill.ref || '',placeholder:'Optional, for example who or what it is',autocomplete:'off',maxlength:'35'});
@@ -2207,7 +2207,7 @@ function openUpsShip(prefill){
   }});
   if (custSel) custSel.addEventListener('change', ()=>{
     const [cid, n] = custSel.value.split('|'); const c = custs.find(x=>x.id===cid); if (!c) return;
-    const a = parseAddress(addrList(c)[int(n)].text); a.name = c.name||''; a.phone = a.phone || c.phone || ''; a.email = c.email || ''; a.residential = !a.company;
+    const a = parseAddress(addrList(c)[int(n)].text); a.name = c.name||''; a.phone = a.phone || c.phone || ''; a.email = c.email || ''; a.residential = false;
     to.set(a); ui.clear();
   });
   const from = upsFrom();

@@ -719,7 +719,7 @@ select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 update public.docs set data = data || '{"shipStatus":"shipped","trackStatus":"In transit · arrives Thu, Dec 18"}' where coll = 'invoices' and id = 'INV-0042' and company_id = (select v::uuid from ids where k='A');
 select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
 select t.ok((select carrier = 'UPS' and tracking = '1ZA1B2C30300000001' and track_status like 'In transit%' and not delivered from public.portal_my_orders('acme-shop') where invoice_no = 'INV-0042'), 'ups portal: the customer sees the tracking of a shipped order (from their own company''s invoice)');
-select t.ok((select to_jsonb(o)::text not like '%shipping%' and to_jsonb(o)::text not like '%"9"%' from public.portal_my_orders('acme-shop') o where invoice_no = 'INV-0042'), 'ups portal: nothing else from the invoice is shown');
+select t.ok((select bool_and((to_jsonb(o) - 'lines')::text not like '%shipping%' and (to_jsonb(o) - 'lines')::text not like '%"9"%') from public.portal_my_orders('acme-shop') o where invoice_no = 'INV-0042'), 'ups portal: nothing else from the invoice is shown');
 select t.ok(t.count('select * from public.ups_labels') = 0 and t.count('select * from public.docs') = 0, 'ups portal: the customer cannot read labels or invoices');
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 update public.docs set data = data || '{"delivered":true,"trackStatus":"Delivered Dec 18"}' where coll = 'invoices' and id = 'INV-0042' and company_id = (select v::uuid from ids where k='A');

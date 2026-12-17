@@ -5921,6 +5921,7 @@ function openExport(){
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('customers-'+day+'.csv',[['Name','Type','Size','Handle','Phone','Email','Addresses','Notes','Added']].concat(state.customers.map(c=>[c.name,ctypeLabel(c.type),c.bracket,c.handle,c.phone,c.email,addrList(c).map(a=>(a.label?a.label+': ':'')+a.text.replace(/\n/g,', ')).join(' | '),c.notes,c.createdAt])))},'Customers'),
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openExport())},'StockX settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openExport())},'UPS shipping settings') : null,
+      state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openEmailSettings(()=>openExport())},'Email settings') : null,
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('sales-'+day+'.csv',[['Date','Invoice','SKU','Item','Quantity','Unit price','Total','Customer','Note']].concat(state.sales.map(s=>[s.at,s.invoiceNo||'',s.sku,s.name,s.qty,s.unitPrice,s.total,s.customerName,s.note])))},'Sales'))), {noFocus:true});
 }
 
@@ -6000,6 +6001,318 @@ function renderInventory(){
 
 function spentBy(id){ return state.sales.filter(s=>s.customerId===id).reduce((a,s)=>a+(s.total||0),0); }
 function lastOrder(id){ let t = ''; for (const x of state.sales) if (x.customerId===id && String(x.at)>t) t = String(x.at); return t; }
+/* ---------- Email blasts ---------- */
+// One email to many people. Everything goes through the email runtime in js/backend.js to the edge function
+// supabase/functions/email, which holds the company's Resend key, builds each email with the mailing address and an
+// unsubscribe link, sends them 100 at a time and always skips people who unsubscribed. Owners and admins only.
+// The draft is kept in localStorage per company (emailDraftKey), so closing the sheet loses nothing.
+let emailApi = null;
+const fillEl = (el, ...k) => el.replaceChildren(...k.flat().filter(x=>x!=null && x!==false));
+async function emailRt(){ if (!emailApi) emailApi = await window.claude.use('email'); return emailApi; }
+const emailErr = e => e && e.code==='not_setup' ? 'Email is not set up yet. Open Email settings first.' : (e && e.message) || 'Could not reach the email service right now.';
+const EMAIL_OK = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[A-Za-z]{2,}$/;
+const emailDraftKey = () => 'stockroom_email_'+((window.STOCKROOM && STOCKROOM.company && STOCKROOM.company.id) || '');
+function emailDraft(){
+  let d = null; try { d = JSON.parse(localStorage.getItem(emailDraftKey()) || 'null'); } catch(e){}
+  return Object.assign({subject:'', text:'', btnLabel:'', btnUrl:'', items:[], priceTier:'small', groups:{customer:true, portal:false, seller:false}, ctype:'all', off:[], extra:''}, d || {});
+}
+function saveEmailDraft(d){ try { localStorage.setItem(emailDraftKey(), JSON.stringify(d)); } catch(e){} }
+async function refreshEmail(){
+  try { state.email = await (await emailRt()).status(); } catch(e){ state.email = null; state.emailErr = emailErr(e); }
+  return state.email;
+}
+// Everyone an email could go to: customers with an email address, order portal sign-ups and sellers, one entry per address.
+function emailPeople(extra){
+  const out = [], seen = new Set();
+  const add = (key, email, name, source, ref, meta) => {
+    const e = String(email||'').trim().toLowerCase();
+    if (!EMAIL_OK.test(e) || seen.has(e)) return;
+    seen.add(e); out.push(Object.assign({key, email:e, name:String(name||'').trim(), source, ref:String(ref||'')}, meta||{}));
+  };
+  state.customers.forEach(c=>add('c:'+c.id, c.email, c.name, 'customer', c.id, {type:c.type||'', bracket:c.bracket||''}));
+  const P = state.portal || {}, Sx = state.sellEmail || [];
+  (P.accounts||[]).filter(a=>a.status!=='blocked').forEach(a=>add('p:'+a.user_id, a.email, a.shop ? a.shop+' ('+a.name+')' : a.name, 'portal', a.user_id));
+  Sx.filter(a=>a.status!=='blocked').forEach(a=>add('s:'+a.user_id, a.email, a.name, 'seller', a.user_id));
+  String(extra||'').split(/[\s,;]+/).filter(Boolean).forEach(e=>add('x:'+e.toLowerCase(), e, '', 'typed', ''));
+  return out;
+}
+const EMAIL_SOURCES = [['customer','Customers'],['portal','Order portal sign-ups'],['seller','Sellers']];
+
+function openEmailSettings(back){
+  const done = ()=>{ if (back) back(); else closeSheet(); };
+  const key = h('input',{type:'password',value:'',placeholder:'re_…',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
+  const from = h('input',{type:'email',value:'',placeholder:'hello@yourshop.com',autocomplete:'off',autocapitalize:'off'});
+  const name = h('input',{type:'text',value:'',placeholder:BRAND()});
+  const rto = h('input',{type:'email',value:'',placeholder:'Optional',autocomplete:'off',autocapitalize:'off'});
+  const addr = h('textarea',{rows:'3',placeholder:'9 Main St\nHackettstown, NJ 07840'});
+  const stat = h('div',{class:'paybox',style:'margin:0 0 12px'},'Checking…');
+  const msg = h('p',{class:'hint',style:'margin:8px 0 0'});
+  const save = h('button',{class:'btn primary',type:'button'},'Save');
+  const off = h('button',{class:'linkdanger',type:'button',hidden:true},'Disconnect');
+  const unsubs = h('div',{});
+  let cur = {};
+  const show = st=>{
+    cur = st = st || {};
+    stat.replaceChildren(
+      h('div',{style:'font-weight:600'}, st.ready ? 'Email is ready' : st.hasKey ? 'Key saved. Finish the sender details' : 'Not set up yet'),
+      h('div',{class:'hint',style:'margin-top:4px'}, 'Resend API key: '+(st.hasKey ? 'saved ('+st.keyHint+')' : 'missing')+(st.fromEmail ? ' · Sends from '+st.fromEmail : '')));
+    if (st.fromEmail) from.value = st.fromEmail;
+    name.value = st.fromName || name.value || BRAND();
+    if (st.replyTo) rto.value = st.replyTo;
+    addr.value = st.address || addr.value || String(state.business||'').trim();
+    key.placeholder = st.hasKey ? 'Saved (leave blank to keep)' : 're_…';
+    off.hidden = !st.hasKey;
+  };
+  refreshEmail().then(st=>{ show(st); if (!st && state.emailErr) msg.textContent = state.emailErr; });
+  emailRt().then(api=>api.unsubscribes()).then(list=>{
+    unsubs.replaceChildren(h('div',{class:'hh'},'Unsubscribed ('+list.length+')'),
+      list.length ? h('div',{class:'hint'}, list.slice(0,200).map(u=>h('div',{}, u.email+' · '+fmtDate(u.created_at)))) : h('p',{class:'hint',style:'margin:0'},'Nobody has unsubscribed. People who do are skipped on every email after that.'));
+  }).catch(()=>{});
+  save.addEventListener('click', async ()=>{
+    if (!cur.hasKey && !key.value.trim()){ msg.textContent = 'Paste your Resend API key first.'; return; }
+    save.disabled = true; msg.textContent = 'Checking with Resend…';
+    try {
+      const r = await (await emailRt()).save({apiKey:key.value.trim(), fromEmail:from.value.trim(), fromName:name.value.trim(), replyTo:rto.value.trim(), address:addr.value});
+      key.value = ''; msg.textContent = 'Saved. '+(r && r.note ? r.note : 'Resend accepted the key.'); toast('Email settings saved');
+      show(await refreshEmail());
+    } catch(e){ msg.textContent = emailErr(e); }
+    save.disabled = false;
+  });
+  off.addEventListener('click', async ()=>{
+    off.disabled = true;
+    try { await (await emailRt()).disconnect(); toast('Email disconnected'); key.value = ''; show(await refreshEmail()); msg.textContent = 'The key was removed.'; } catch(e){ msg.textContent = emailErr(e); }
+    off.disabled = false;
+  });
+  openSheet('Email settings', h('div',{},
+    h('p',{class:'hint',style:'margin:0 0 10px'},'Send one email to many customers at once. Emails go out through your own Resend account (resend.com), from your own address.'),
+    stat,
+    field('Resend API key', key),
+    field('Send from', from, 'An address on a domain you verified in Resend.'),
+    field('Sender name', name, 'What people see as who it is from.'),
+    field('Reply-to', rto, 'Where replies go, if not the send-from address.'),
+    field('Mailing address', addr, 'Shown at the bottom of every email. The CAN-SPAM Act asks for a real postal address.'),
+    h('p',{class:'hint'},'How to set it up: make a free account at resend.com, add your domain under Domains and add the DNS records it shows where your domain is hosted (Squarespace, GoDaddy…), wait for it to say Verified, then create an API key (Sending access is enough) and paste it here.'),
+    h('p',{class:'hint'},'The key is kept on the server and can\'t be read back, even by you.'),
+    msg,
+    h('div',{class:'foot'}, off, h('button',{class:'btn',type:'button',onclick:done}, back ? 'Back' : 'Close'), save),
+    unsubs), {noFocus:true});
+}
+
+function openEmailBlast(){
+  if (!state.isAdmin){ toast('Only owners and admins can send emails.'); return; }
+  const d = emailDraft();
+  const keep = ()=>saveEmailDraft(d);
+  let unsub = new Set(), busy = false;
+  const mk = (tag, props) => h(tag, props);
+  const subj = mk('input',{type:'text',value:d.subject,maxlength:'200',placeholder:'New squishies just landed'});
+  const text = mk('textarea',{rows:'8',placeholder:'Hi {first name},\n\nWe just got new stock in…'}); text.value = d.text;
+  const bl = mk('input',{type:'text',value:d.btnLabel,maxlength:'60',placeholder:'Shop now'});
+  const bu = mk('input',{type:'url',value:d.btnUrl,placeholder:'https://…',autocapitalize:'off'});
+  const extra = mk('textarea',{rows:'2',placeholder:'Optional: more addresses, separated by commas'}); extra.value = d.extra || '';
+  subj.addEventListener('input', ()=>{ d.subject = subj.value; keep(); });
+  text.addEventListener('input', ()=>{ d.text = text.value; keep(); });
+  bl.addEventListener('input', ()=>{ d.btnLabel = bl.value; keep(); });
+  bu.addEventListener('input', ()=>{ d.btnUrl = bu.value.trim(); keep(); });
+  extra.addEventListener('input', ()=>{ d.extra = extra.value; keep(); drawTo(); });
+  const portalUrl = ()=>state.portal && state.portal.settings && state.portal.settings.enabled ? state.portal.settings.url : '';
+  const useportal = h('button',{class:'btn',type:'button',hidden:true,onclick:()=>{ bu.value = d.btnUrl = portalUrl(); if (!bl.value.trim()) bl.value = d.btnLabel = 'Order now'; keep(); }},'Use my order portal link');
+
+  // ---- who gets it ----
+  const toBox = h('div',{}), listBox = h('div',{hidden:true});
+  const q = h('input',{class:'search',type:'search',placeholder:'Search people',autocomplete:'off','aria-label':'Search people'});
+  q.addEventListener('input', ()=>drawList());
+  const picked = ()=>{
+    const off = new Set(d.off);
+    return emailPeople(d.extra).filter(p=>(p.source==='typed' || d.groups[p.source]) && !(p.source==='customer' && d.ctype!=='all' && p.type!==d.ctype) && !off.has(p.key));
+  };
+  const pool = ()=>emailPeople(d.extra).filter(p=>(p.source==='typed' || d.groups[p.source]) && !(p.source==='customer' && d.ctype!=='all' && p.type!==d.ctype));
+  const sendBtn = h('button',{class:'btn primary',type:'button'},'Send');
+  function drawTo(){
+    const all = emailPeople(d.extra), n = picked().filter(p=>!unsub.has(p.email)).length;
+    const noEmail = state.customers.filter(c=>!EMAIL_OK.test(String(c.email||'').trim())).length;
+    fillEl(toBox,
+      h('div',{class:'chips'}, EMAIL_SOURCES.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(!!d.groups[k]),onclick:()=>{ d.groups[k] = !d.groups[k]; keep(); drawTo(); }}, l+' '+all.filter(p=>p.source===k).length))),
+      d.groups.customer ? h('div',{class:'chips'}, [['all','All customers']].concat(CTYPES).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(d.ctype===k),onclick:()=>{ d.ctype = k; keep(); drawTo(); }}, l))) : null,
+      h('div',{class:'paybox',style:'margin:0 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap'},
+        h('div',{style:'flex:1;min-width:160px'}, h('b',{class:'emailCount'}, n+' '+(n===1 ? 'person' : 'people')),
+          h('div',{class:'hint'}, [d.off.length ? d.off.length+' unticked' : '', unsub.size ? 'unsubscribed people are skipped' : '', noEmail ? noEmail+' customer'+(noEmail===1?' has':'s have')+' no email address' : ''].filter(Boolean).join(' · ') || 'Everyone in the groups you picked')),
+        h('button',{class:'btn',type:'button',onclick:()=>{ listBox.hidden = !listBox.hidden; drawList(); }}, listBox.hidden ? 'Choose people' : 'Hide list')));
+    sendBtn.textContent = 'Send to '+n+' '+(n===1 ? 'person' : 'people');
+    sendBtn.disabled = !n;
+    if (!listBox.hidden) drawList();
+  }
+  function drawList(){
+    if (listBox.hidden) return;
+    const s = q.value.trim().toLowerCase(), off = new Set(d.off);
+    const list = pool().filter(p=>!s || (p.name+' '+p.email).toLowerCase().includes(s));
+    const tick = (p, on)=>{ const i = d.off.indexOf(p.key); if (on && i>=0) d.off.splice(i,1); if (!on && i<0) d.off.push(p.key); };
+    listBox.replaceChildren(q,
+      h('div',{class:'foot',style:'margin:0 0 8px'},
+        h('button',{class:'btn',type:'button',onclick:()=>{ list.forEach(p=>tick(p,true)); keep(); drawTo(); }},'Tick all'),
+        h('button',{class:'btn',type:'button',onclick:()=>{ list.forEach(p=>tick(p,false)); keep(); drawTo(); }},'Untick all')),
+      h('div',{class:'emailList',style:'max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:14px;padding:4px 10px'},
+        list.length ? list.map(p=>{
+          const gone = unsub.has(p.email);
+          const cb = h('input',{type:'checkbox',checked:!off.has(p.key) && !gone,disabled:gone,onchange:()=>{ tick(p, cb.checked); keep(); drawTo(); }});
+          return h('label',{class:'chk',style:'margin:6px 0'}, cb, h('span',{}, p.name || p.email, h('span',{class:'hint',style:'display:inline;margin-left:6px'}, p.name ? p.email : ''), gone ? h('span',{class:'badge b-out',style:'margin-left:6px'},'Unsubscribed') : null));
+        }) : h('p',{class:'hint'},'Nobody matches.')));
+  }
+
+  // ---- items ----
+  const itemsBox = h('div',{}), itemFind = h('div',{hidden:true});
+  const iq = h('input',{class:'search',type:'search',placeholder:'Search inventory to add items',autocomplete:'off','aria-label':'Search inventory'});
+  const tierSel = h('select',{}, [['small','Small price'],['medium','Medium price'],['large','Large price'],['none','Don\'t show prices']].map(([k,l])=>h('option',{value:k},l)));
+  tierSel.value = d.priceTier || 'small';
+  tierSel.addEventListener('change', ()=>{ d.priceTier = tierSel.value; keep(); drawItems(); });
+  iq.addEventListener('input', ()=>drawFind());
+  const itemOf = id => state.items.find(x=>x.id===id);
+  function drawItems(){
+    const its = d.items.map(itemOf).filter(Boolean);
+    fillEl(itemsBox,
+      its.length ? h('div',{}, its.map(it=>h('div',{class:'hrow'},
+        it.photoId ? h('img',{class:'hthumb',src:photoSrc(it.photoId),alt:'',loading:'lazy'}) : null,
+        h('div',{class:'hmain'}, h('div',{}, it.name), h('div',{class:'meta',style:'margin-top:2px'}, h('span',{class:'sku'}, it.sku||''), h('span',{}, money(tierPrices(it)[d.priceTier==='none' ? 'small' : d.priceTier])))),
+        h('button',{class:'linkdanger',type:'button','aria-label':'Remove '+it.name,onclick:()=>{ d.items = d.items.filter(x=>x!==it.id); keep(); drawItems(); }},'Remove')))) : null,
+      h('div',{class:'foot',style:'margin:6px 0 0'}, h('button',{class:'btn',type:'button',onclick:()=>{ itemFind.hidden = !itemFind.hidden; drawFind(); if (!itemFind.hidden) iq.focus(); }}, itemFind.hidden ? 'Add items from inventory' : 'Done adding items')),
+      its.length ? field('Prices shown', tierSel) : null);
+  }
+  function drawFind(){
+    if (itemFind.hidden) return;
+    const s = iq.value.trim().toLowerCase();
+    const list = state.items.filter(it=>!d.items.includes(it.id) && (!s || [it.name, it.sku, catLabel(it.category)].some(v=>String(v||'').toLowerCase().includes(s))))
+      .sort((a,b)=>(b.qty>0)-(a.qty>0) || String(b.createdAt||'').localeCompare(String(a.createdAt||''))).slice(0, 30);
+    itemFind.replaceChildren(iq, h('div',{style:'max-height:260px;overflow:auto'}, list.length ? list.map(it=>h('button',{class:'invrow',type:'button',onclick:()=>{ if (d.items.length>=24){ toast('An email can show up to 24 items.'); return; } d.items.push(it.id); keep(); drawItems(); drawFind(); }},
+      h('span',{}, it.name+(it.sku ? ' · '+it.sku : '')), h('span',{class:'hint',style:'display:inline'}, it.qty>0 ? it.qty+' in stock' : 'sold out'), h('b',{},'Add'))) : h('p',{class:'hint'},'No items match.')));
+  }
+
+  // ---- what is sent ----
+  const message = ()=>({subject:subj.value.trim(), text:text.value.trim(), button:bu.value.trim() ? {label:bl.value.trim() || 'Shop now', url:bu.value.trim()} : null,
+    items:d.items.map(itemOf).filter(Boolean).map(it=>({name:it.name, sku:it.sku||'', price:d.priceTier==='none' ? null : tierPrices(it)[d.priceTier], photo:it.photoId ? photoSrc(it.photoId) : ''}))});
+  const msg = h('p',{class:'err'}), out = h('div',{});
+  const problem = m=>!m.subject ? 'Add a subject.' : !m.text ? 'Write the message.' : (m.button && !/^https?:\/\//i.test(m.button.url)) ? 'The button link must start with https://' : '';
+  const previewBtn = h('button',{class:'btn',type:'button'},'Preview');
+  const testBtn = h('button',{class:'btn',type:'button'},'Send me a test');
+  previewBtn.addEventListener('click', async ()=>{
+    const m = message(), bad = problem(m); msg.textContent = bad; if (bad) return;
+    previewBtn.disabled = true;
+    try {
+      const first = picked()[0];
+      const r = await (await emailRt()).preview(m, first ? first.name : '');
+      out.replaceChildren(h('div',{class:'hh'},'Preview'), h('div',{class:'hint',style:'margin:0 0 6px'}, 'Subject: '+r.subject+(first && first.name ? ' · as '+first.name+' sees it' : '')),
+        h('iframe',{class:'emailPreview',title:'Email preview',sandbox:'',srcdoc:r.html,style:'width:100%;height:520px;border:1px solid var(--line);border-radius:14px;background:#fff'}));
+      out.scrollIntoView({behavior:'smooth', block:'start'});
+    } catch(e){ msg.textContent = emailErr(e); }
+    previewBtn.disabled = false;
+  });
+  testBtn.addEventListener('click', async ()=>{
+    const m = message(), bad = problem(m); msg.textContent = bad; if (bad) return;
+    testBtn.disabled = true; msg.textContent = '';
+    try { const r = await (await emailRt()).test(m); toast('Test sent to '+r.to); } catch(e){ msg.textContent = emailErr(e); }
+    testBtn.disabled = false;
+  });
+  const acts = h('div',{class:'foot'}, previewBtn, testBtn, sendBtn);
+  sendBtn.addEventListener('click', ()=>{
+    const m = message(), bad = problem(m); msg.textContent = bad; if (bad) return;
+    if (!state.email || !state.email.ready){ msg.textContent = 'Set up email first: tap Email settings.'; return; }
+    const people = picked().filter(p=>!unsub.has(p.email));
+    if (!people.length){ msg.textContent = 'Pick who gets the email.'; return; }
+    const yes = h('button',{class:'btn primary',type:'button'},'Send now');
+    acts.replaceChildren(h('div',{class:'paybox',style:'width:100%;margin:0'},
+      h('p',{style:'margin:0 0 10px'}, 'Send "'+m.subject+'" to '+people.length+' '+(people.length===1 ? 'person' : 'people')+' now? Once sent, it can\'t be taken back.'),
+      h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>{ acts.replaceChildren(previewBtn, testBtn, sendBtn); }},'Cancel'), yes)));
+    yes.addEventListener('click', async ()=>{
+      yes.disabled = true; busy = true;
+      const bar = h('p',{style:'margin:0'}, 'Sending…');
+      acts.replaceChildren(h('div',{class:'paybox',style:'width:100%;margin:0'}, bar));
+      try {
+        const api = await emailRt();
+        let r = await api.send(m, people.map(p=>({email:p.email, name:p.source==='portal' ? p.name.replace(/ \(.*\)$/,'') : p.name, source:p.source, ref:p.ref})));
+        bar.textContent = 'Sent '+r.sent+' of '+r.total+'…';
+        while (r.remaining > 0 && !r.error){ r = await api.resume(r.id); bar.textContent = 'Sent '+r.sent+' of '+r.total+'…'; }
+        busy = false;
+        if (r.error) toast(r.error);
+        else { toast('Email sent to '+r.sent+' '+(r.sent===1 ? 'person' : 'people')); d.subject = d.text = ''; d.items = []; d.off = []; d.extra = ''; keep(); }
+        openEmailCampaign(r.id);
+      } catch(e){ busy = false; msg.textContent = emailErr(e); acts.replaceChildren(previewBtn, testBtn, sendBtn); }
+    });
+  });
+
+  const setup = h('div',{});
+  const drawSetup = ()=>setup.replaceChildren(...(state.email && state.email.ready ? [] : [
+    h('div',{class:'paybox',style:'margin:0 0 12px'}, h('p',{style:'margin:0 0 8px'}, state.email ? 'Before you can send, connect your Resend account and add your mailing address.' : (state.emailErr || 'Checking email settings…')),
+      h('button',{class:'btn primary',type:'button',onclick:()=>openEmailSettings(()=>openEmailBlast())},'Set up email'))]));
+  openSheet('Email customers', h('div',{},
+    setup,
+    h('div',{class:'hh',style:'margin-top:0'},'To'), toBox, listBox,
+    field('More addresses', extra),
+    h('div',{class:'hh'},'Email'),
+    field('Subject', subj),
+    field('Message', text, 'Use {first name} to greet each person by name. A blank line starts a new paragraph. Your mailing address and an unsubscribe link are added at the bottom.'),
+    h('div',{class:'hh'},'Items (optional)'), itemsBox, itemFind,
+    h('div',{class:'hh'},'Button (optional)'),
+    h('div',{class:'grid2'}, field('Button text', bl), field('Button link', bu)), useportal,
+    msg, acts, out,
+    h('div',{class:'foot',style:'margin-top:14px'},
+      h('button',{class:'btn',type:'button',onclick:()=>openEmailHistory()},'Past emails'),
+      h('button',{class:'btn',type:'button',onclick:()=>openEmailSettings(()=>openEmailBlast())},'Email settings'))), {noFocus:true});
+  onSheetClose = ()=>{ if (busy) toast('Still sending. Open Past emails to see how it went.'); };
+  drawTo(); drawItems(); drawSetup();
+  refreshEmail().then(drawSetup);
+  emailRt().then(api=>api.unsubscribes()).then(list=>{ unsub = new Set(list.map(u=>u.email)); drawTo(); }).catch(()=>{});
+  const more = [];
+  if (!state.portal) more.push(loadPortal(true));
+  more.push(window.claude.use('sell').then(api=>api.sellers()).then(list=>{ state.sellEmail = list; }).catch(()=>{}));
+  Promise.all(more).then(()=>{ if (document.body.contains(toBox)){ drawTo(); useportal.hidden = !portalUrl(); } });
+  useportal.hidden = !portalUrl();
+}
+
+const emailBadge = c => h('span',{class:'badge '+(c.status==='sent' ? 'b-in' : c.status==='failed' ? 'b-bad' : 'b-q')}, c.status==='sent' ? 'Sent' : c.status==='failed' ? 'Failed' : 'Sending');
+async function openEmailHistory(){
+  const box = h('div',{}, h('p',{class:'hint'},'Loading…'));
+  openSheet('Past emails', h('div',{}, box, h('div',{class:'foot',style:'margin-top:12px'}, h('button',{class:'btn',type:'button',onclick:()=>openEmailBlast()},'New email'))), {noFocus:true});
+  try {
+    const list = await (await emailRt()).campaigns();
+    box.replaceChildren(list.length ? h('div',{}, list.map(c=>h('button',{class:'invrow',type:'button',onclick:()=>openEmailCampaign(c.id)},
+      h('span',{}, c.subject, h('span',{class:'hint'}, fmtDateTime(c.created_at)+' · '+c.sent+' sent'+(c.failed ? ' · '+c.failed+' failed' : '')+(c.skipped ? ' · '+c.skipped+' skipped' : ''))), emailBadge(c)))) :
+      h('p',{class:'empty'},'No emails sent yet.'));
+  } catch(e){ box.replaceChildren(h('p',{class:'err'}, emailErr(e))); }
+}
+async function openEmailCampaign(id){
+  const box = h('div',{}, h('p',{class:'hint'},'Loading…'));
+  openSheet('Email', box, {noFocus:true});
+  try {
+    const api = await emailRt();
+    const c = (await api.campaigns()).find(x=>x.id===id);
+    if (!c){ box.replaceChildren(h('p',{class:'err'},'That email could not be found.')); return; }
+    const sends = await api.sends(id);
+    const left = sends.filter(s=>s.status==='queued').length, unsubbed = sends.filter(s=>s.unsubscribed_at).length;
+    const lab = {sent:['Sent','b-in'], failed:['Failed','b-bad'], skipped:['Skipped','b-out'], queued:['Waiting','b-q']};
+    const fin = h('button',{class:'btn primary',type:'button',hidden:!left},'Finish sending ('+left+' left)');
+    const err = h('p',{class:'err'});
+    fin.addEventListener('click', async ()=>{
+      fin.disabled = true; err.textContent = 'Sending…';
+      try { let r = await api.resume(id); while (r.remaining>0 && !r.error) r = await api.resume(id); if (r.error){ err.textContent = r.error; fin.disabled = false; return; } openEmailCampaign(id); }
+      catch(e){ err.textContent = emailErr(e); fin.disabled = false; }
+    });
+    const again = h('button',{class:'btn',type:'button',onclick:()=>{
+      const d = emailDraft(), m = c.message || {};
+      Object.assign(d, {subject:c.subject, text:m.text||'', btnLabel:m.button ? m.button.label : '', btnUrl:m.button ? m.button.url : '', off:[]});
+      d.items = (m.items||[]).map(x=>(state.items.find(it=>it.name===x.name && (it.sku||'')===(x.sku||''))||{}).id).filter(Boolean);
+      saveEmailDraft(d); openEmailBlast();
+    }},'Use as a new email');
+    box.replaceChildren(
+      h('div',{class:'paybox',style:'margin:0 0 12px'}, h('div',{style:'display:flex;gap:8px;align-items:center'}, h('b',{style:'flex:1'}, c.subject), emailBadge(c)),
+        h('div',{class:'hint',style:'margin-top:4px'}, fmtDateTime(c.created_at)+(c.created_by_email ? ' · by '+c.created_by_email : '')),
+        h('div',{style:'margin-top:8px'}, c.sent+' sent · '+c.failed+' failed · '+c.skipped+' skipped'+(unsubbed ? ' · '+unsubbed+' unsubscribed since' : ''))),
+      err, h('div',{class:'foot',style:'margin:0 0 10px'}, fin, again),
+      h('div',{class:'hh'},'Message'), h('div',{class:'hint',style:'white-space:pre-wrap;margin:0 0 10px'}, (c.message && c.message.text) || ''),
+      h('div',{class:'hh'},'People ('+sends.length+')'),
+      h('div',{}, sends.map(s=>h('div',{class:'hrow'}, h('div',{class:'hmain'}, h('div',{}, s.name || s.email), h('div',{class:'meta',style:'margin-top:2px'}, s.name ? h('span',{}, s.email) : null, s.error ? h('span',{}, s.error) : null)),
+        h('span',{class:'badge '+lab[s.status][1]}, lab[s.status][0]), s.unsubscribed_at ? h('span',{class:'badge b-out'},'Unsubscribed') : null))),
+      h('div',{class:'foot',style:'margin-top:12px'}, h('button',{class:'btn',type:'button',onclick:()=>openEmailHistory()},'Past emails'), h('button',{class:'btn',type:'button',onclick:()=>openEmailBlast()},'New email')));
+  } catch(e){ box.replaceChildren(h('p',{class:'err'}, emailErr(e))); }
+}
+
 function renderCustomers(){
   if (state.status==='offline' && !state.loaded.customers){ host.append(h('p',{class:'empty'},'Customers cannot load because storage is not available in this view.')); return; }
   if (!state.loaded.customers){ host.append(h('p',{class:'empty'},'Loading customers…')); return; }
@@ -6007,7 +6320,7 @@ function renderCustomers(){
   const cnt = {all:all.length, none:all.filter(c=>!c.type).length}; CTYPES.forEach(([k])=>{ cnt[k] = all.filter(c=>c.type===k).length; });
   const chipDefs = [['all','All',cnt.all]].concat(CTYPES.map(([k,l])=>[k,l,cnt[k]]));
   if (cnt.none && cnt.none!==cnt.all) chipDefs.push(['none','Not set',cnt.none]);
-  if (state.isAdmin) host.append(h('div',{style:'margin:0 0 12px'}, h('button',{class:'btn primary',type:'button',onclick:openBrackets},'Sort into Small / Medium / Large')));
+  if (state.isAdmin) host.append(h('div',{class:'foot',style:'margin:0 0 12px'}, h('button',{class:'btn primary',type:'button',onclick:openBrackets},'Sort into Small / Medium / Large'), h('button',{class:'btn',type:'button',onclick:()=>openEmailBlast()},'Email customers')));
   host.append(h('div',{class:'chips'}, chipDefs.map(([k,l,n])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.ctype===k),onclick:()=>{ state.ctype = k; renderList(); }}, l+' '+n))));
   host.append(h('div',{class:'chips'}, [['all','Any size']].concat(BR).map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.cbracket===k),onclick:()=>{ state.cbracket = k; renderList(); }}, k==='all' ? l : l+' '+all.filter(c=>c.bracket===k).length))));
   const q = state.cq.trim().toLowerCase();

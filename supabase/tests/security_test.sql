@@ -815,6 +815,55 @@ select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
 select t.works($$select public.sell_set((select v::uuid from ids where k='A'), 'acme-buys', false)$$, 'sell: owner can switch the sell page off');
 reset role; set role anon;
 select t.ok(t.count($$select * from public.sell_info('acme-buys')$$) = 0, 'sell: a switched-off sell page is closed');
+-- Email blasts.
+reset role;
+insert into public.email_links(company_id, api_key, from_email, from_name, address)
+  select v::uuid, 're_SECRET_KEY_1234', 'hello@acme.test', 'Acme', '1 Main St' from ids where k = 'A'
+  on conflict (company_id) do update set api_key = excluded.api_key, from_email = excluded.from_email, address = excluded.address;
+insert into public.email_campaigns(id, company_id, subject, total) select '00000000-0000-0000-0000-0000000e0001', v::uuid, 'New stock', 2 from ids where k = 'A'
+  on conflict (id) do nothing;
+insert into public.email_sends(campaign_id, company_id, email, name, token, status)
+  select '00000000-0000-0000-0000-0000000e0001', v::uuid, 'Cara@Shop.com', 'Cara', '00000000-0000-0000-0000-0000000e0a01', 'sent' from ids where k = 'A'
+  on conflict (token) do nothing;
+set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok((select has_key and key_hint = '…1234' and from_email = 'hello@acme.test' from public.email_status((select v::uuid from ids where k='A'))), 'email: owner sees the set-up with only the end of the key');
+select t.fails($$select * from public.email_links$$, 'email: the Resend key cannot be read, even by the owner');
+select t.fails($$update public.email_links set api_key = 'x'$$, 'email: the key cannot be written from the app');
+select t.ok(t.count('select * from public.email_campaigns') = 1 and t.count('select * from public.email_sends') = 1, 'email: owner sees the company''s emails and who they went to');
+select t.fails($$insert into public.email_campaigns(company_id, subject) select v::uuid, 'x' from ids where k = 'A'$$, 'email: emails cannot be added from the app');
+select t.fails($$update public.email_sends set status = 'sent'$$, 'email: send results cannot be changed from the app');
+select t.fails($$insert into public.email_unsubscribes(company_id, email) select v::uuid, 'x@y.com' from ids where k = 'A'$$, 'email: unsubscribes cannot be added from the app directly');
+select t.fails($$delete from public.email_unsubscribes$$, 'email: unsubscribes cannot be removed from the app');
+select t.as_user('00000000-0000-0000-0000-0000000000a3', 'admin@a.com');
+select t.ok((select has_key from public.email_status((select v::uuid from ids where k='A'))), 'email: admins see the set-up');
+select t.works($$select public.email_require_admin((select v::uuid from ids where k='A'))$$, 'email: admins can send');
+select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.fails($$select public.email_require_admin((select v::uuid from ids where k='A'))$$, 'email: staff cannot send emails');
+select t.fails($$select * from public.email_status((select v::uuid from ids where k='A'))$$, 'email: staff cannot see the set-up');
+select t.ok(t.count('select * from public.email_sends') = 0 and t.count('select * from public.email_campaigns') = 0, 'email: staff cannot read who was emailed');
+select t.as_user('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com');
+select t.fails($$select public.email_require_admin((select v::uuid from ids where k='A'))$$, 'email: viewers cannot send emails');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select * from public.email_status((select v::uuid from ids where k='A'))$$, 'email: another company cannot see the set-up');
+select t.fails($$select public.email_disconnect((select v::uuid from ids where k='A'))$$, 'email: another company cannot disconnect');
+select t.ok(t.count('select * from public.email_sends') = 0, 'email: another company cannot read A''s emails');
+select t.ok((select not has_key from public.email_status((select v::uuid from ids where k='B'))), 'email: B is not set up');
+reset role; set role anon;
+select t.fails($$select * from public.email_sends$$, 'email: signed-out visitors cannot read who was emailed');
+select t.fails($$select * from public.email_status((select v::uuid from ids where k='A'))$$, 'email: signed-out visitors cannot see the set-up');
+select t.ok(t.count($$select * from public.email_unsubscribe_info('00000000-0000-0000-0000-000000000123')$$) = 0, 'email: an unknown unsubscribe link shows nothing');
+select t.ok((select email = 'C•••@Shop.com' and not done from public.email_unsubscribe_info('00000000-0000-0000-0000-0000000e0a01')), 'email: an unsubscribe link shows a masked address');
+select t.ok(public.email_unsubscribe('00000000-0000-0000-0000-0000000e0a01'), 'email: the link unsubscribes without signing in');
+select t.ok(public.email_unsubscribe('00000000-0000-0000-0000-0000000e0a01'), 'email: unsubscribing twice is fine');
+select t.ok(not public.email_unsubscribe('00000000-0000-0000-0000-000000000123'), 'email: an unknown link unsubscribes nobody');
+select t.ok((select done from public.email_unsubscribe_info('00000000-0000-0000-0000-0000000e0a01')), 'email: the link then says it is done');
+reset role; set role authenticated;
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok((select email = 'cara@shop.com' from public.email_unsubscribes), 'email: the owner sees who unsubscribed (lower case)');
+select t.ok((select unsubscribed_at is not null from public.email_sends), 'email: the email shows that person unsubscribed');
+select public.email_disconnect((select v::uuid from ids where k='A'));
+select t.ok((select not has_key from public.email_status((select v::uuid from ids where k='A'))), 'email: disconnecting forgets the key');
 reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

@@ -228,6 +228,22 @@ Stockroom can show UPS rates, buy a UPS label for an invoice (charged to your ow
 
 Owners and admins set it up; owners, admins and staff can buy labels and check tracking. Viewers can't.
 
+## Email blasts
+
+Owners and admins can write one email and send it to many customers at once: **Customers → Email customers**. Pick who gets it (customers with an email address, order portal sign-ups, sellers, or addresses you type), write the subject and message (`{first name}` greets each person by name), add items from inventory with their photo and price and a button (for example your order portal link), then **Preview**, **Send me a test**, and **Send**. Every email ends with your mailing address and an **Unsubscribe** link, as the CAN-SPAM Act asks; people who unsubscribe are skipped on every email after that. **Past emails** shows who each one went to, any that failed and who unsubscribed.
+
+Emails go out through your own [Resend](https://resend.com) account, from your own address. Resend's free plan sends 3,000 emails a month (100 a day); paid plans send more.
+
+### Setting up email (once)
+
+1. **Make a Resend account** at [resend.com](https://resend.com).
+2. **Add your domain.** In Resend, go to **Domains → Add domain** and enter the domain you want to send from (for example `superiorspply.com`). Resend shows a few DNS records; add them where your domain is managed (Squarespace: **Domains → your domain → DNS settings → Custom records**). Wait until Resend says **Verified** (usually minutes, sometimes a few hours).
+3. **Make an API key.** In Resend, go to **API Keys → Create API key**. **Sending access** is enough. Copy the key (it starts with `re_`).
+4. **Run the database update.** In the Supabase **SQL Editor**, run [`supabase/migrations/20261220000000_email.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261220000000_email.sql).
+5. **Deploy the function.** In Supabase, go to **Edge Functions → Deploy a new function → Via Editor**, name it exactly `email`, replace the sample code with everything in [`supabase/functions/email/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/email/index.ts), and click **Deploy**. Then open the function's **Details** and turn **Verify JWT** off (mail apps use its one-click unsubscribe link without signing in). It needs no secrets.
+6. **Save the settings.** In Stockroom, go to **Export → Email settings** (or **Email customers → Set up email**). Paste the API key, enter the address the emails come from (on the domain you verified), the sender name, an optional reply-to address and your mailing address, and save. Stockroom checks the key and the domain with Resend straight away.
+7. **Send yourself a test** from **Email customers** before your first real send.
+
 ## Applications and the mentorship website
 
 The mentorship website (the `mentorship/` folder) sends each application into Stockroom. They show up under **Reports → Applications**, which only owners and admins can see. You can mark each one New, Contacted, Call booked, Enrolled or Not a fit, keep notes, and email them straight from it. The website itself can only send an application: it can never read one.

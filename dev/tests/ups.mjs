@@ -73,6 +73,7 @@ try {
     city:await sheet.getByLabel('City').inputValue(), st:await sheet.getByLabel('State').inputValue(), zip:await sheet.getByLabel('ZIP').inputValue(), w:await sheet.getByLabel('Weight per box (lb)').inputValue()};
   check(pre.name === 'Dana Ruiz' && pre.l1 === '12 Oak Ave' && pre.l2 === 'Apt 3' && pre.city === 'Denver' && pre.st === 'CO' && pre.zip === '80202' && pre.w === '3',
     'the ship-to address is read from the customer\'s one-line address and the package from the defaults (' + JSON.stringify(pre) + ')');
+  check(!(await sheet.getByLabel('Residential address').isChecked()), 'Residential address starts unticked on an invoice label');
 
   // Too heavy: UPS's own error is shown.
   await sheet.getByLabel('Weight per box (lb)').fill('200');
@@ -153,6 +154,7 @@ try {
   // A label to anyone, with no invoice.
   await P.locator('#view').getByRole('button', {name:'+ New label'}).click();
   const ns = P.locator('.sheet').last();
+  check(!(await ns.getByLabel('Residential address').isChecked()), 'Residential address starts unticked on a new label');
   await ns.getByLabel('Name').fill('Sam Lee');
   await ns.getByLabel('Phone').fill('(212) 555-0100');
   await ns.getByLabel('Street').fill('400 Park Ave');

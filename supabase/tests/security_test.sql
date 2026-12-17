@@ -672,7 +672,16 @@ insert into public.ups_labels(company_id, invoice_key, tracking, shipment_id, se
   select v::uuid, 'INV-0042', '1ZA1B2C30300000001', '1ZA1B2C30300000001', '03', 12.34, 'R0lGODlh' from ids where k = 'A';
 set role authenticated;
 select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
-select t.ok((select has_keys and has_account and account_hint = '…2C3' and not test_mode from public.ups_status((select v::uuid from ids where k='A'))), 'ups: owner sees that UPS is set up, with only the end of the account number');
+select t.ok((select not enabled and not has_keys and account_hint = '' from public.ups_status((select v::uuid from ids where k='A'))), 'ups: starts switched off, and tells nothing about the keys');
+select t.fails($$select public.ups_require_staff((select v::uuid from ids where k='A'))$$, 'ups: cannot ship while switched off');
+select t.fails($$select public.ups_require_admin((select v::uuid from ids where k='A'))$$, 'ups: cannot set up while switched off');
+select t.fails($$select public.support_set_ups((select v::uuid from ids where k='A'), true)$$, 'ups: owners cannot switch UPS on themselves');
+select t.fails($$insert into public.ups_settings values ((select v::uuid from ids where k='A'), true)$$, 'ups: the switch cannot be written directly');
+select t.fails($$select * from public.ups_settings$$, 'ups: the switch cannot be read directly');
+select t.as_user('00000000-0000-0000-0000-0000000000ff', 'support@stockroom.test');
+select public.support_set_ups((select v::uuid from ids where k='A'), true);
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok((select enabled and has_keys and has_account and account_hint = '…2C3' and not test_mode from public.ups_status((select v::uuid from ids where k='A'))), 'ups: owner sees that UPS is set up, with only the end of the account number');
 select t.fails($$select * from public.ups_links$$, 'ups: keys and tokens cannot be read, even by the owner');
 select t.fails($$update public.ups_links set client_secret = 'x'$$, 'ups: keys cannot be written from the app');
 select t.fails($$insert into public.ups_links(company_id, client_id) select v::uuid, 'x' from ids where k = 'B'$$, 'ups: keys cannot be added from the app');
@@ -701,6 +710,8 @@ select t.fails($$select public.ups_require_staff((select v::uuid from ids where 
 select t.ok(t.count('select * from public.ups_labels') = 0, 'ups: another company cannot read A''s labels');
 select t.fails($$select public.ups_disconnect((select v::uuid from ids where k='A'))$$, 'ups: another company cannot disconnect');
 select t.ok((select not has_keys and not has_account and account_hint = '' from public.ups_status((select v::uuid from ids where k='B'))), 'ups: B is not set up');
+select t.ok((select not enabled from public.ups_status((select v::uuid from ids where k='B'))), 'ups: B is switched off');
+select t.fails($$select public.ups_require_admin((select v::uuid from ids where k='B'))$$, 'ups: B cannot set up UPS while switched off');
 insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-0042', '{"shipStatus":"shipped","carrier":"UPS","tracking":"1ZB-OTHER-COMPANY"}' from ids where k = 'B'
   on conflict (company_id, coll, id) do update set data = excluded.data;
 reset role; set role anon;

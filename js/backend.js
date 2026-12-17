@@ -439,8 +439,8 @@ const runtime = {
         const {data, error} = await sb.rpc('ups_status', {cid:S.company.id});
         if (error) throw fail(error);
         const r = data && data[0] || {};
-        return {hasKeys:!!r.has_keys, hasAccount:!!r.has_account, accountHint:r.account_hint || '', testMode:!!r.test_mode,
-          ready:!!r.has_keys && !!r.has_account, updatedAt:r.updated_at || null};
+        return {enabled:r.enabled !== false, hasKeys:!!r.has_keys, hasAccount:!!r.has_account, accountHint:r.account_hint || '', testMode:!!r.test_mode,
+          ready:r.enabled !== false && !!r.has_keys && !!r.has_account, updatedAt:r.updated_at || null};
       },
       // Blank fields keep what was saved before; the keys are checked with UPS before they are kept.
       saveKeys: k => call({action:'save_keys', client_id:k.clientId || '', client_secret:k.clientSecret || '',

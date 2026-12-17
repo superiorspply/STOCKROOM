@@ -3,6 +3,7 @@
 // and void the label. Run against the local server (node dev/server.mjs): node dev/tests/ups.mjs
 // SHOTS=/some/folder also saves screenshots of the label sheet and the invoice web page there.
 import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {browser, context, page, goTab, SITE} from './helpers.mjs';
 
 const API = 'http://localhost:54321';
@@ -12,6 +13,8 @@ const check = (ok, msg) => { results.push((ok ? 'PASS ' : 'FAIL ') + msg); };
 const run = Date.now().toString(36);
 const b = await browser();
 const readDl = async d => fs.readFileSync(await d.path());
+// Support switches UPS on per company (support_set_ups); the test does it straight in the dev database.
+const enableUps = email => execFileSync('su', ['postgres', '-c', `psql -q -d ${process.env.DEV_DB || 'stockroom_dev'} -c "insert into public.ups_settings(company_id, enabled) select m.company_id, true from public.members m join auth.users u on u.id = m.user_id where u.email = '${email}' on conflict (company_id) do update set enabled = true"`]);
 try {
   const ctx = await context(b, {viewport:{width:1280, height:900}, deviceScaleFactor:SHOTS ? 2 : 1}), P = await page(ctx, errs);
   await P.goto(SITE);
@@ -29,6 +32,18 @@ try {
   });
   await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
   const sheet = P.locator('.sheet').last();
+
+  // UPS is off until support switches it on: no tab, no settings.
+  await P.waitForTimeout(800);
+  check(await P.locator('.tabs [data-tab="ups"]').isHidden(), 'the UPS tab is hidden until support switches UPS on');
+  await P.locator('#exportBtn').click();
+  await P.getByRole('heading', {name:/Backup|export/i}).first().waitFor({timeout:8000});
+  check(await P.getByRole('button', {name:'UPS shipping settings'}).count() === 0, 'UPS settings are hidden until support switches UPS on');
+  await P.keyboard.press('Escape');
+  enableUps(`ups-${run}@shop.test`);
+  await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
+  await P.locator('.tabs [data-tab="ups"]').waitFor({timeout:10000});
+  check(true, 'the UPS tab shows once UPS is switched on');
 
   // Settings: bad keys are refused, good ones saved, then the ship-from address.
   await P.locator('#exportBtn').click();

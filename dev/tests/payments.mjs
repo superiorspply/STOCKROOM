@@ -112,8 +112,8 @@ try {
   await fetch(API + '/mock-stripe-pay/late', {method:'POST', body:JSON.stringify({on:false})});
 
   // Turning it off removes the webhook and the links.
-  await openInv('INV-0003');
-  await P.locator('.sheet').getByText('Your business details on invoices').click();
+  await P.keyboard.press('Escape'); await P.waitForTimeout(300);
+  await P.locator('#exportBtn').click();
   await P.getByRole('button', {name:'Card payments (Stripe): on'}).click();
   await P.getByRole('button', {name:'Turn off card payments'}).click();
   await P.locator('.sheet').getByRole('button', {name:'Turn off'}).last().click();

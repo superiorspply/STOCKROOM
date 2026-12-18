@@ -6130,6 +6130,7 @@ function openExport(){
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openExport())},'StockX settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openExport())},'UPS shipping settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openEmailSettings(()=>openExport())},'Email settings') : null,
+      state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openCardPaySetup(()=>openExport())}, cardPayOn() ? 'Card payments (Stripe): on' : 'Card payments (Stripe)') : null,
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('sales-'+day+'.csv',[['Date','Invoice','SKU','Item','Quantity','Unit price','Total','Customer','Note']].concat(state.sales.map(s=>[s.at,s.invoiceNo||'',s.sku,s.name,s.qty,s.unitPrice,s.total,s.customerName,s.note])))},'Sales'))), {noFocus:true});
 }
 

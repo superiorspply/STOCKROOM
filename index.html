@@ -2109,7 +2109,8 @@ function trackPatch(t){
   const st = delivered ? 'Delivered'+(t.delivered_at ? ' '+ymdText(t.delivered_at) : '') : (t.status||'')+(t.eta ? ' · arrives '+ymdText(t.eta, true) : '');
   return {trackStatus:st, trackCode:t.code||'', delivered, trackEta:t.eta||'', trackedAt:nowIso()};
 }
-const upsTrackDue = m => !!(m && m.carrier==='UPS' && m.tracking && m.shipStatus==='shipped' && !m.delivered && !(Date.now()-Date.parse(m.trackedAt||0) < 60*60*1000));
+// Test labels (UPS's test system) have a made-up tracking number, so they are never tracked.
+const upsTrackDue = m => !!(m && m.carrier==='UPS' && m.tracking && m.shipStatus==='shipped' && !m.delivered && !m.labelTest && !(Date.now()-Date.parse(m.trackedAt||0) < 60*60*1000));
 const upsBusy = new Set(), upsFailed = {};
 async function refreshTracking(keys){
   if (!canUps() || !state.db) return 0;
@@ -2279,7 +2280,7 @@ const shipBusy = new Set(), shipFailed = {};
 async function refreshShipTracking(ids){
   if (!canUps() || !state.db) return 0;
   const due = ids.map(shipOne).filter(x=>x && !x.voided && !shipBusy.has(x.id) && !(Date.now()-(shipFailed[x.id]||0) < 10*60*1000)
-    && upsTrackDue({carrier:'UPS', tracking:x.tracking, shipStatus:'shipped', delivered:x.delivered, trackedAt:x.trackedAt})).slice(0, 10);
+    && upsTrackDue({carrier:'UPS', tracking:x.tracking, shipStatus:'shipped', delivered:x.delivered, trackedAt:x.trackedAt, labelTest:x.test})).slice(0, 10);
   if (!due.length) return 0;
   due.forEach(x=>shipBusy.add(x.id));
   let n = 0;

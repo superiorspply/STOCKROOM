@@ -13,6 +13,7 @@ const check = (ok, msg) => { results.push((ok ? 'PASS ' : 'FAIL ') + msg); };
 const run = Date.now().toString(36);
 const b = await browser();
 const readDl = async d => fs.readFileSync(await d.path());
+const psql = sql => execFileSync('su', ['postgres', '-c', `psql -q -d ${process.env.DEV_DB || 'stockroom_dev'} -c "${sql}"`]);
 // Support switches UPS on per company (support_set_ups); the test does it straight in the dev database.
 const enableUps = email => execFileSync('su', ['postgres', '-c', `psql -q -d ${process.env.DEV_DB || 'stockroom_dev'} -c "insert into public.ups_settings(company_id, enabled) select m.company_id, true from public.members m join auth.users u on u.id = m.user_id where u.email = '${email}' on conflict (company_id) do update set enabled = true"`]);
 try {
@@ -120,6 +121,11 @@ try {
   const pdf = await readDl(dl);
   check(dl.suggestedFilename() === 'UPS-label-' + tracking + '.pdf' && pdf.slice(0, 5).toString() === '%PDF-' && /\/MediaBox \[0 0 288\.?0* 432/.test(pdf.toString('latin1')),
     'Download label saves a 4x6 PDF (' + dl.suggestedFilename() + ' ' + (pdf.toString('latin1').match(/MediaBox[^\]]*/) || [''])[0] + ')');
+  const mt = await P.evaluate(async () => (await (await window.claude.use('db')).doc('invoices/INV-0001').get()).data());
+  check(mt.labelTest === true && !mt.trackedAt && mt.trackStatus === 'Label created', 'a test label is never tracked (its tracking number is made up) ' + JSON.stringify({t:mt.labelTest, a:mt.trackedAt, s:mt.trackStatus}));
+  // From here on the label stands in for a real one: test mode off, as when the owner switches to real labels.
+  psql(`update public.ups_links set test_mode = false where company_id = (select m.company_id from public.members m join auth.users u on u.id = m.user_id where u.email = 'ups-${run}@shop.test'); update public.ups_labels set test_mode = false where tracking = '${tracking}'`);
+  await P.evaluate(async () => (await window.claude.use('db')).doc('invoices/INV-0001').update({labelTest:false}));
 
   // The invoice web page and PDF carry the Track package link and the status.
   await sheet.getByRole('button', {name:'Close'}).last().click();
@@ -193,7 +199,7 @@ try {
   const pkgs = shipCall.body.ShipmentRequest.Shipment.Package;
   check(pkgs.length === 2 && !JSON.stringify(shipCall.body).includes('DeclaredValue') && pkgs.every(x => !x.PackageServiceOptions), 'UPS is asked for 2 boxes with no insurance (declared value)');
   const sdoc = await P.evaluate(async t => { const s = await (await window.claude.use('db')).collection('shipments').get(); return s.docs.map(d => d.data()).find(x => x.tracking === t) || null; }, anyTrack);
-  check(sdoc && sdoc.ref === 'Sample box' && sdoc.to.city === 'New York' && sdoc.boxes.length === 2, 'the label is saved to the Labels to anyone list');
+  check(sdoc && sdoc.ref === 'Sample box' && sdoc.to.city === 'New York' && sdoc.boxes.length === 2 && new Set(sdoc.boxes.map(x => x.id)).size === 2, 'the label is saved to the Labels to anyone list, each box with its own label');
   await ns.getByRole('button', {name:'Close', exact:true}).locator('visible=true').first().click();
   await P.locator('.backdrop').waitFor({state:'detached', timeout:5000}).catch(()=>{});
   await P.locator('#view').getByText(anyTrack).waitFor({timeout:8000});

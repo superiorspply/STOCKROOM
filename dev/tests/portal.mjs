@@ -35,6 +35,7 @@ try {
   const cctx = await context(b), C = await page(cctx, errs);
   await C.goto(SITE + 'order.html?shop=' + key);
   await C.getByRole('heading', {name:'Wholesale account'}).waitFor({timeout:10000});
+  check(/come back to this page in about an hour/i.test(await C.locator('.checkback').first().textContent()), 'sign-up says to come back in about an hour to see stock');
   await C.getByLabel('Your name').fill('Jamie Rivera'); await C.getByLabel('Shop or business').fill('Corner Shop');
   await C.getByLabel('Email').fill(`buyer-${run}@shop.test`); await C.getByLabel(/password/i).fill('correct-horse-9');
   await C.getByRole('button', {name:'Create account'}).click();
@@ -46,6 +47,7 @@ try {
   await C.getByPlaceholder('State').fill('NJ'); await C.getByPlaceholder('ZIP').fill('07840');
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('waiting for approval').waitFor({timeout:10000});
+  check(await C.getByText('Come back in about an hour').isVisible(), 'the waiting screen says to come back');
   check(true, 'a customer signs up and waits for approval');
   const peek = await C.evaluate(async () => {
     const c = window.STOCKROOM_CONFIG, sb = window.supabase.createClient(c.supabaseUrl, c.supabaseAnonKey);

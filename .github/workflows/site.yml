@@ -64,7 +64,7 @@ jobs:
       - name: Collect site files
         run: |
           mkdir _site
-          cp index.html order.html sell.html unsubscribe.html config.js manifest.webmanifest _site/
+          cp index.html order.html sell.html unsubscribe.html pay.html config.js manifest.webmanifest _site/
           cp -r js icons _site/
           # iPhones also look for the home-screen icon at these fixed root names.
           cp icons/apple-touch-icon.png _site/apple-touch-icon.png
@@ -82,6 +82,7 @@ jobs:
           sed -i -e "s#src=\"config.js\"#src=\"config.js?v=$V\"#" -e "s#src=\"js/sell.js\"#src=\"js/sell.js?v=$V\"#" _site/sell.html
           sed -i "s#src=\"config.js\"#src=\"config.js?v=$V\"#" _site/unsubscribe.html
           sed -i "s#'icons/icon.svg'#'icons/icon.svg?v=$V'#" _site/js/backend.js
+          sed -i "s#src=\"config.js\"#src=\"config.js?v=$V\"#" _site/pay.html
           grep -q "js/backend.js?v=$V" _site/index.html
           grep -q "js/portal.js?v=$V" _site/order.html
           grep -q "js/sell.js?v=$V" _site/sell.html

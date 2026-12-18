@@ -135,7 +135,7 @@ function authScreen(mode){
         const {data, error} = await sb.auth.signUp({email:em, password:pass.value, options:{emailRedirectTo:location.href}});
         if (error) throw error;
         try { sessionStorage.setItem('portal_join_' + KEY, JSON.stringify({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value()})); } catch(e){}
-        if (!data.session){ msg.className = 'msg ok'; msg.textContent = 'Check your email to confirm your address, then come back to this page and sign in.'; go.disabled = false; return; }
+        if (!data.session){ msg.className = 'msg ok'; msg.textContent = 'Check your email to confirm your address. Then come back to this page in about an hour (at most 24 hours) and sign in to see our stock once we have approved you.'; go.disabled = false; return; }
         S.session = data.session; await afterSignIn();
       } else {
         const {data, error} = await sb.auth.signInWithPassword({email:em, password:pass.value});
@@ -148,10 +148,17 @@ function authScreen(mode){
     h('button', {type:'button', role:'tab', 'aria-selected':String(mode === 'signup'), onclick:() => authScreen('signup')}, 'New customer'),
     h('button', {type:'button', role:'tab', 'aria-selected':String(mode === 'signin'), onclick:() => authScreen('signin')}, 'Sign in'));
   screen(h('div', {class:'card auth'},
+    mode === 'signup' ? checkBack() : null,
     h('h1', {}, mode === 'signup' ? 'Wholesale account' : 'Welcome back'),
-    h('p', {}, mode === 'signup' ? 'Create an account to see our stock and wholesale prices. We approve each new customer, usually within a day.' : 'Sign in to see stock and place orders.'),
+    h('p', {}, mode === 'signup' ? 'Create an account to see our stock and wholesale prices.' : 'Sign in to see stock and place orders.'),
     seg, form,
     S.info && S.info.welcome ? h('div', {class:'welcome'}, S.info.welcome) : null));
+}
+// Sign-up is not instant: say so plainly, at the top, so people know to come back once approved.
+function checkBack(){
+  return h('div', {class:'checkback', role:'note'},
+    h('b', {}, 'Signing up does not show stock right away'),
+    h('span', {}, 'We look over every new account by hand. Come back to this page in about an hour (at most 24 hours) and sign in to see our stock and wholesale prices. Bookmark this page so you can find it again.'));
 }
 async function forgot(em){
   em = String(em || '').trim();
@@ -192,7 +199,7 @@ function joinScreen(){
     try { await join({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value()}); await afterSignIn(); }
     catch(err){ msg.className = 'msg bad'; msg.textContent = errText(err); go.disabled = false; }
   });
-  screen(h('div', {class:'card auth'}, h('h1', {}, 'Ask for a wholesale account'), h('p', {}, 'Signed in as ' + em + '. Tell us who you are and we will approve your account.'), form));
+  screen(h('div', {class:'card auth'}, checkBack(), h('h1', {}, 'Ask for a wholesale account'), h('p', {}, 'Signed in as ' + em + '. Tell us who you are and we will approve your account.'), form));
 }
 async function join(d){
   const {error} = await sb.rpc('portal_join', {key:KEY, name:d.name, shop:d.shop || '', phone:d.phone || '', address:d.address || ''});
@@ -203,6 +210,8 @@ function pendingScreen(){
   $('#tabs').hidden = true; $('#cartbar').hidden = true; $('#signout').hidden = false;
   screen(h('div', {class:'card auth'}, h('h1', {}, 'Thanks, ' + (S.me.name || 'there') + '!'),
     h('p', {}, 'Your account is waiting for approval. Once it is approved, this page will show our stock and wholesale prices.'),
+    h('div', {class:'checkback', role:'note'}, h('b', {}, 'Come back in about an hour'),
+      h('span', {}, 'Approval can take up to 24 hours. Bookmark this page, then come back and sign in with the same email and password to see our stock.')),
     h('button', {class:'btn', type:'button', onclick:() => afterSignIn()}, 'Check again')));
 }
 

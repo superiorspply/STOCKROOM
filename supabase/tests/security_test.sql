@@ -882,7 +882,7 @@ insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'sp
 insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-P0', '{"payments":[{"method":"Cash","amount":4,"at":"2026-11-02T10:00:00.000Z"}]}' from ids where k = 'A';
 insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'sp1', '{"invoiceNo":"INV-P1","customerId":"cust-1","total":30,"at":"2026-12-01T10:00:00.000Z"}' from ids where k = 'A';
 insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'sp2', '{"invoiceNo":"INV-P1","customerId":"cust-1","total":20,"at":"2026-12-01T10:00:01.000Z"}' from ids where k = 'A';
-insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-P1', '{"shipping":"5","carry":true,"payToken":"tok_pay_test_0123456789abcdef"}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-P1', '{"shipping":"5","carry":true,"cardPay":true,"payToken":"tok_pay_test_0123456789abcdef"}' from ids where k = 'A';
 select t.as_user('00000000-0000-0000-0000-0000000000c1', 'cara@shop.com');
 select t.ok(t.count($$select * from public.portal_my_payments('acme-shop')$$) = 0, 'pay: the portal lists nothing while Stripe is not connected');
 reset role;
@@ -915,6 +915,17 @@ select t.ok((select (data->>'paid')::boolean and jsonb_array_length(data->'payme
   from public.docs where id = 'INV-P0'), 'pay: the earlier invoice keeps its cash payment and gets the card payment');
 select t.ok((select data->>'payToken' = 'tok_pay_test_0123456789abcdef' and data->>'shipping' = '5' and (data->'payments'->0->>'amount')::numeric = 55 from public.docs where id = 'INV-P1'), 'pay: the invoice keeps its other fields');
 select t.ok((select due = 0 from public.pay_lookup('tok_pay_test_0123456789abcdef')), 'pay: nothing is owed after paying');
+-- Card fee and Pay by card per invoice.
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'sf1', '{"invoiceNo":"INV-F1","customerId":"cust-9","total":40,"at":"2026-12-02T10:00:00.000Z"}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-F1', '{"shipping":7.5,"cardFeePct":3,"payToken":"tok_fee_test_0123456789abcdef"}' from ids where k = 'A';
+set role service_role;
+select t.ok(t.count($$select * from public.pay_lookup('tok_fee_test_0123456789abcdef')$$) = 0, 'pay: a link does nothing while Pay by card is off for its invoice');
+select t.ok((select total = 48.93 and pay_token = '' from public.pay_invoices((select v::uuid from ids where k='A')) where key = 'INV-F1'), 'pay: a 3% card fee is added to items + shipping');
+reset role;
+update public.docs set data = data || '{"cardPay":true}' where coll = 'invoices' and id = 'INV-F1';
+set role service_role;
+select t.ok((select due = 48.93 from public.pay_lookup('tok_fee_test_0123456789abcdef')), 'pay: with Pay by card on, the link charges the total with the fee');
+reset role;
 reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

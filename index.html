@@ -1290,13 +1290,13 @@ function payLinkOf(key){ return safeLink(invMeta(key).payLink) || cardPayLink(ke
 // random payToken in invoices/<key>; its link opens pay.html, which takes the card through Stripe Checkout and marks
 // the invoice paid. An invoice's own pasted link still wins.
 function cardPayOn(){ return !!(state.pay && state.pay.connected && state.payApi); }
-function cardPayLink(key){ const t = invMeta(key).payToken; return cardPayOn() && /^[A-Za-z0-9_-]{24,80}$/.test(t||'') ? state.payApi.link(t) : ''; }
+function cardPayLink(key){ const m = invMeta(key), t = m.payToken; return cardPayOn() && m.cardPay===true && /^[A-Za-z0-9_-]{24,80}$/.test(t||'') ? state.payApi.link(t) : ''; }
 async function loadCardPay(){
   try { state.payApi = await window.claude.use('payments'); state.pay = await state.payApi.status(); } catch(e){ state.pay = {connected:false, ready:false}; }
 }
 // Gives an invoice that is owed its card payment link, once. Resolves true when the link is new.
 async function ensurePayToken(key){
-  if (!cardPayOn() || !state.canWrite || invMeta(key).payToken) return false;
+  if (!cardPayOn() || !state.canWrite || invMeta(key).cardPay!==true || invMeta(key).payToken) return false;
   const owed = payInfo(key, invTotalOf(key)).balance + (invMeta(key).carry ? priorOpen(key).reduce((a,v)=>a+v.balance,0) : 0);
   if (owed <= 0.004) return false;
   const payToken = state.payApi.newToken();
@@ -1344,7 +1344,11 @@ function invoicesFor(cid){
   for (const s of state.sales){ if (s.customerId!==cid) continue; const k = invKey(s); const e = map.get(k) || {key:k, at:'', total:0}; if (String(s.at)>e.at) e.at = String(s.at); e.total += s.total||0; map.set(k,e); }
   return [...map.values()].sort((a,b)=>b.at.localeCompare(a.at));
 }
-const invTotal = (key, sub) => round2(sub + num(invMeta(key).shipping));
+// Card fee: an invoice with cardFeePct (3 when ticked) adds that percent of items + shipping to its total.
+const CARD_FEE_PCT = 3;
+const feePctOf = m => Math.max(0, Math.min(20, num(m && m.cardFeePct)));
+const cardFeeAmt = (m, base) => { const p = feePctOf(m); return p>0 ? Math.round(Math.round(base*100)*p/100)/100 : 0; };   // whole cents, half up, like the server
+const invTotal = (key, sub) => { const m = invMeta(key), b = round2(sub + num(m.shipping)); return round2(b + cardFeeAmt(m, b)); };
 const longDate = iso => new Date(iso||Date.now()).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'});
 
 // Tracking on the invoice web page and packing slip: the number, the latest status and a Track package link.
@@ -1392,7 +1396,7 @@ td{padding:13px 14px;font-size:14px;vertical-align:top}tbody tr:nth-child(odd) t
 <div class="hd"><div class="red"></div><div class="brand"><img src="${LOGO}" alt="" style="width:62px;height:62px;border-radius:14px;display:block;margin-bottom:14px"><h1>${esc(BRAND())}</h1><div class="x">x Stockroom</div><div class="biz">${biz}</div></div><div class="meta"><div class="t">${esc(L.title)}</div><div class="no">${esc(d.no)}</div><div class="dt">${esc(longDate(d.date))}</div></div></div>
 <div class="info"><div><div class="lbl">${esc(L.to)}</div><div class="who">${esc(d.name)}</div><div class="det">${bill}</div></div><div class="due"><span class="pill">${STATUS_LABEL[d.status]}</span><div class="amt">${esc(money((d.prev||[]).length ? d.owed : d.paid ? d.total : d.balance))}</div><div class="lbl" style="margin:6px 0 0">${(d.prev||[]).length ? 'Total owed' : d.paid?'Total paid':esc(L.due)}</div>${payDue(d) ? '<a class="paynow" href="'+esc(d.payLink)+'" target="_blank" rel="noopener">Pay now<small>'+esc(linkHost(d.payLink))+'</small></a>' : ''}</div></div>
 <div class="tb"><table><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">${esc(L.each)}</th><th class="r">Total</th></tr></thead><tbody>${rows}</tbody></table></div>
-<div class="bot"><div class="note">${d.note ? '<b>Notes</b>'+esc(d.note) : ''}</div><div class="tot"><div class="l"><span>Subtotal</span><span>${esc(money(d.subtotal))}</span></div>${d.shipping>0 ? '<div class="l"><span>Shipping</span><span>'+esc(money(d.shipping))+'</span></div>' : ''}${d.fees>0 ? '<div class="l"><span>Other fees</span><span>'+esc(money(d.fees))+'</span></div>' : ''}<div class="g"><span>Total</span><b>${esc(money(d.total))}</b></div>${(d.payments||[]).map(p=>'<div class="l"><span>Paid · '+esc(p.method)+' · '+esc(fmtDate(p.at))+'</span><span>-'+esc(money(p.amount))+'</span></div>').join('')}${(d.payments||[]).length ? '<div class="l" style="font-weight:700"><span>'+(d.paid ? 'Paid in full' : 'Balance due')+'</span><span>'+esc(money(d.balance))+'</span></div>' : ''}${(d.prev||[]).length ? d.prev.map(v=>'<div class="l"><span>Previous balance · '+esc(v.no)+' · '+esc(fmtDate(v.at))+'</span><span>'+esc(money(v.balance))+'</span></div>').join('')+'<div class="l" style="font-weight:700;font-size:16px;padding-bottom:14px"><span>Total owed</span><span>'+esc(money(d.owed))+'</span></div>' : ''}</div></div>
+<div class="bot"><div class="note">${d.note ? '<b>Notes</b>'+esc(d.note) : ''}</div><div class="tot"><div class="l"><span>Subtotal</span><span>${esc(money(d.subtotal))}</span></div>${d.shipping>0 ? '<div class="l"><span>Shipping</span><span>'+esc(money(d.shipping))+'</span></div>' : ''}${d.cardFee>0 ? '<div class="l"><span>Card fee ('+esc(String(d.cardFeePct))+'%)</span><span>'+esc(money(d.cardFee))+'</span></div>' : ''}${d.fees>0 ? '<div class="l"><span>Other fees</span><span>'+esc(money(d.fees))+'</span></div>' : ''}<div class="g"><span>Total</span><b>${esc(money(d.total))}</b></div>${(d.payments||[]).map(p=>'<div class="l"><span>Paid · '+esc(p.method)+' · '+esc(fmtDate(p.at))+'</span><span>-'+esc(money(p.amount))+'</span></div>').join('')}${(d.payments||[]).length ? '<div class="l" style="font-weight:700"><span>'+(d.paid ? 'Paid in full' : 'Balance due')+'</span><span>'+esc(money(d.balance))+'</span></div>' : ''}${(d.prev||[]).length ? d.prev.map(v=>'<div class="l"><span>Previous balance · '+esc(v.no)+' · '+esc(fmtDate(v.at))+'</span><span>'+esc(money(v.balance))+'</span></div>').join('')+'<div class="l" style="font-weight:700;font-size:16px;padding-bottom:14px"><span>Total owed</span><span>'+esc(money(d.owed))+'</span></div>' : ''}</div></div>
 <div class="ft"><span>${esc(L.thanks)}</span><span>${esc(d.no)}</span></div></div></body></html>`;
 }
 
@@ -1468,13 +1472,14 @@ function makeInvoicePdf(d){
 
   // totals + notes
   const bx = 330, bw = W-M-bx; const pays = d.payments||[]; const prev = d.prev||[];
-  const need = (d.shipping>0 ? 108 : 90) + (d.fees>0 ? 20 : 0) + (pays.length ? pays.length*18+30 : 0) + (prev.length ? prev.length*18+34 : 0);
+  const need = (d.shipping>0 ? 108 : 90) + (d.cardFee>0 ? 20 : 0) + (d.fees>0 ? 20 : 0) + (pays.length ? pays.length*18+30 : 0) + (prev.length ? prev.length*18+34 : 0);
   if (y + 24 + need > H - 50) pageTop(); else y += 24;
   const top = y;
   fill(ZEB); doc.roundedRect(bx, y, bw, need-4, 10, 10, 'F');
   ink(BODY); font('normal',10); y += 22;
   doc.text('Subtotal', bx+16, y); doc.text(ascii(money(d.subtotal)), bx+bw-16, y, {align:'right'});
   if (d.shipping>0){ y += 20; doc.text('Shipping', bx+16, y); doc.text(ascii(money(d.shipping)), bx+bw-16, y, {align:'right'}); }
+  if (d.cardFee>0){ y += 20; doc.text('Card fee ('+d.cardFeePct+'%)', bx+16, y); doc.text(ascii(money(d.cardFee)), bx+bw-16, y, {align:'right'}); }
   if (d.fees>0){ y += 20; doc.text('Other fees', bx+16, y); doc.text(ascii(money(d.fees)), bx+bw-16, y, {align:'right'}); }
   y += 14; fill(RED); doc.roundedRect(bx, y, bw, 40, 10, 10, 'F');
   ink(WHITE); font('bold',12); doc.text('Total', bx+16, y+25); font('bold',17); doc.text(ascii(money(d.total)), bx+bw-16, y+26, {align:'right'});
@@ -1524,9 +1529,9 @@ function openInvoice(key){
   const totalEl = h('p',{class:'total'});
   const heroTotal = h('b',{class:'ihb'}); const heroState = h('span',{class:'ihs'});
   const collect = ()=>{
-    const sh = round2(num(ship.value)); const a = addrs[int(addrSel.value)] || null; const info = payInfo(key, round2(sub+sh));
+    const sh = round2(num(ship.value)); const a = addrs[int(addrSel.value)] || null; const fee = cardFeeAmt(invMeta(key), round2(sub+sh)); const info = payInfo(key, round2(sub+sh+fee));
     const prev = prevOf(key);
-    return {key, no:invNumber(key), date:first.at, name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, total:round2(sub+sh), paid:info.paid, status:info.status, paidAmt:info.paidAmt, balance:info.balance, payments:paymentsOf(key), note:noteIn.value.trim(), ...trackInfo(invMeta(key)), payLink:payLinkOf(key),
+    return {key, no:invNumber(key), date:first.at, name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, cardFee:fee, cardFeePct:feePctOf(invMeta(key)), total:round2(sub+sh+fee), paid:info.paid, status:info.status, paidAmt:info.paidAmt, balance:info.balance, payments:paymentsOf(key), note:noteIn.value.trim(), ...trackInfo(invMeta(key)), payLink:payLinkOf(key),
       prev, owed:round2(info.balance+prev.reduce((x,v)=>x+v.balance,0))};
   };
   const payBox = h('div',{class:'paybox'});
@@ -1536,6 +1541,13 @@ function openInvoice(key){
   carryChk.addEventListener('change', async ()=>{ const ok = await write(()=>saveInvoiceMeta(key,{carry:carryChk.checked})); if (ok) openInvoice(key); else carryChk.checked = !carryChk.checked; });
   const carryBox = earlier.length && (state.canWrite || meta.carry) ? h('label',{class:'chk',style:'margin-top:10px'}, carryChk,
     h('span',{}, 'Add their unpaid balance from earlier invoices ('+money(round2(earlier.reduce((x,v)=>x+v.balance,0)))+')')) : null;
+  // Card fee and Stripe, per invoice.
+  const feeChk = h('input',{type:'checkbox',checked:feePctOf(meta)>0,disabled:!state.canWrite});
+  feeChk.addEventListener('change', async ()=>{ const ok = await write(()=>saveInvoiceMeta(key,{cardFeePct:feeChk.checked ? CARD_FEE_PCT : 0})); if (ok){ toast(feeChk.checked ? CARD_FEE_PCT+'% card fee added' : 'Card fee removed'); openInvoice(key); } else feeChk.checked = !feeChk.checked; });
+  const feeBox = (state.canWrite || feePctOf(meta)>0) ? h('label',{class:'chk',style:'margin-top:10px'}, feeChk, h('span',{}, 'Add a '+(feePctOf(meta) || CARD_FEE_PCT)+'% card fee')) : null;
+  const stripeChk = h('input',{type:'checkbox',checked:meta.cardPay===true,disabled:!state.canWrite});
+  stripeChk.addEventListener('change', async ()=>{ const ok = await write(()=>saveInvoiceMeta(key,{cardPay:stripeChk.checked})); if (ok){ const m0 = state.invoices.find(x=>x.id===key); if (m0) m0.cardPay = stripeChk.checked; else state.invoices.push({id:key, cardPay:stripeChk.checked}); if (stripeChk.checked) await ensurePayToken(key); toast(stripeChk.checked ? 'Pay by card is on for this invoice' : 'Pay by card is off for this invoice'); openInvoice(key); } else stripeChk.checked = !stripeChk.checked; });
+  const stripeBox = cardPayOn() && (state.canWrite || meta.cardPay===true) ? h('label',{class:'chk',style:'margin-top:10px'}, stripeChk, h('span',{}, 'Pay by card (Stripe) on this invoice')) : null;
   // Payment link: paste one (a Square link, for example) and the invoice gets a Pay now button.
   const linkIn = h('input',{type:'url',inputmode:'url',autocomplete:'off',autocapitalize:'off',placeholder:state.payLinkDefault ? 'Default: '+state.payLinkDefault : 'https://square.link/…',value:meta.payLink||'',disabled:!state.canWrite,'aria-label':'Payment link'});
   linkIn.addEventListener('change', async ()=>{
@@ -1552,8 +1564,8 @@ function openInvoice(key){
       ...(d.prev.length ? [h('div',{class:'hh',style:'margin:10px 0 4px'},'Previous balance'),
         ...d.prev.map(v=>h('button',{class:'payline linkrow',type:'button',onclick:()=>openInvoice(v.key)}, h('span',{}, v.no+' · '+fmtDate(v.at)), h('b',{}, money(v.balance)))),
         h('div',{class:'payline owed'}, h('span',{},'Total owed'), h('b',{}, money(d.owed)))] : []),
-      carryBox,
-      (state.canWrite || d.payLink) ? h('div',{style:'margin-top:12px'}, field(cardPayOn() ? 'Other payment link (optional)' : 'Payment link', linkIn, cardPayOn() ? 'Card payments through Stripe are on, so this invoice already has a Pay now button. Paste another link here only to use it instead.' : 'Paste a Square (or PayPal, Cash App, Venmo) payment link. The invoice gets a Pay now button and the text message includes it.')) : null,
+      carryBox, feeBox, stripeBox,
+      (state.canWrite || d.payLink) ? h('div',{style:'margin-top:12px'}, field(cardPayLink(key) ? 'Other payment link (optional)' : 'Payment link', linkIn, cardPayLink(key) ? 'This invoice already has a Pay by card button through Stripe. Paste another link here only to use it instead.' : 'Paste a Square (or PayPal, Cash App, Venmo) payment link. The invoice gets a Pay now button and the text message includes it.')) : null,
       (state.isAdmin && state.pay && state.pay.ready && !cardPayOn() && d.owed>0.004) ? h('button',{class:'linkbtn',type:'button',style:'margin-top:6px;padding:0',onclick:()=>openCardPaySetup(()=>openInvoice(key))},'Take card payments with Stripe') : null,
       payDue(d) ? h('div',{class:'foot',style:'margin-top:0'}, h('a',{class:'btn',href:d.payLink,target:'_blank',rel:'noopener',style:'text-align:center;text-decoration:none'},'Open link'), h('button',{class:'btn',type:'button',onclick:()=>openRemind(key)},'Text payment link')) : null,
       h('button',{class:'btn'+(d.owed>0.004 ? ' primary' : ''),type:'button',style:'margin-top:10px',onclick:()=>openPayment(key, ()=>openInvoice(key))}, d.owed>0.004 ? 'Record payment' : 'Edit payments')].filter(Boolean));
@@ -1619,7 +1631,7 @@ function openInvoice(key){
     h('details',{class:'sizes'}, h('summary',{},'Your business details on invoices'), h('div',{style:'margin-top:8px'}, field('Shown at the top of every invoice', bizIn), bizBtn,
       state.isAdmin ? h('div',{style:'margin-top:12px'}, field('Default payment link', defLinkIn, cardPayOn() ? 'Card payments through Stripe are on, so invoices use those. This link is used only if you turn them off.' : 'Used on every unpaid invoice that has no link of its own, for example your Square, PayPal.me or Cash App link.'), defLinkBtn) : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',style:'margin-top:12px;width:100%',onclick:()=>openCardPaySetup(()=>openInvoice(key))}, cardPayOn() ? 'Card payments (Stripe): on' : 'Take card payments with Stripe') : null)),
-    h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, pdfBtn, state.canWrite ? h('button',{class:'btn',type:'button',onclick:()=>openInvoiceEdit(key)},'Edit items') : null, htmlBtn, shipBtn, upsBtn, packBtn, saveBtn))), {noFocus:true});
+    h('div',{style:'margin-top:14px'}, h('div',{class:'foot',style:'flex-direction:column'}, pdfBtn, state.canWrite ? h('button',{class:'btn',type:'button',onclick:()=>openInvoiceEdit(key)},'Edit items') : null, htmlBtn, shipBtn, upsBtn, packBtn, saveBtn))), {noFocus:true});
 }
 
 /* ---------- edit an invoice's items ---------- */
@@ -1746,7 +1758,7 @@ function payInfo(key, total){
   const paid = paidAmt >= total-0.005;
   return {paidAmt, balance, paid, status: paid ? 'paid' : paidAmt>0 ? 'partial' : 'unpaid'};
 }
-function invTotalOf(key){ const m = invMeta(key); return round2(invoiceSales(key).reduce((a,s)=>a+(s.total||0),0)+num(m.shipping)); }
+function invTotalOf(key){ return invTotal(key, invoiceSales(key).reduce((a,s)=>a+(s.total||0),0)); }
 function isPaid(key){ return payInfo(key, invTotalOf(key)).paid; }
 // Previous balance: a customer's earlier invoices that are not fully paid, oldest first. An invoice with
 // "carry" set shows them and the total owed (its own balance plus theirs). Each invoice keeps its own sales
@@ -1793,9 +1805,9 @@ function baseInvoice(key){
   const cust = first.customerId ? state.customers.find(c=>c.id===first.customerId) : null;
   const m = invMeta(key); const addrs = cust ? addrList(cust) : [];
   const a = addrs[Math.min(int(m.addrIdx), Math.max(0, addrs.length-1))] || null;
-  const sub = round2(lines.reduce((x,s)=>x+(s.total||0),0)); const sh = round2(num(m.shipping));
-  const info = payInfo(key, round2(sub+sh)), prev = prevOf(key);
-  return {key, no:invNumber(key), date:first.at||'', name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, total:round2(sub+sh), ...info, payments:paymentsOf(key), note:m.note||'', ...trackInfo(m), payLink:payLinkOf(key),
+  const sub = round2(lines.reduce((x,s)=>x+(s.total||0),0)); const sh = round2(num(m.shipping)); const fee = cardFeeAmt(m, round2(sub+sh));
+  const info = payInfo(key, round2(sub+sh+fee)), prev = prevOf(key);
+  return {key, no:invNumber(key), date:first.at||'', name: cust ? cust.name : (first.customerName || 'Walk-in customer'), handle:cust ? cust.handle : '', phone:cust ? cust.phone : '', email:cust ? cust.email : '', address:a ? a.text : '', lines, subtotal:sub, shipping:sh, cardFee:fee, cardFeePct:feePctOf(m), total:round2(sub+sh+fee), ...info, payments:paymentsOf(key), note:m.note||'', ...trackInfo(m), payLink:payLinkOf(key),
     prev, owed:round2(info.balance+prev.reduce((x,v)=>x+v.balance,0))};
 }
 function allInvoices(){
@@ -1808,7 +1820,7 @@ function allInvoices(){
     if (String(s.at)<String(e.first.at)) e.first = s;
   }
   return [...map.values()].map(e=>{ const m = invMeta(e.key);
-    const tot = round2(e.sub+num(m.shipping));
+    const tot = invTotal(e.key, e.sub);
     return Object.assign(e, payInfo(e.key, tot), {payments:paymentsOf(e.key), customerId:e.first.customerId, customerName:e.first.customerName, total:tot, ship:shipOf(e.key), tracking:m.tracking||'', carrier:m.carrier||'', trackStatus:m.shipStatus==='shipped' && m.tracking ? (m.trackStatus||'') : '', delivered:!!(m.delivered && m.shipStatus==='shipped')}); })
     .sort((a,b)=>b.at.localeCompare(a.at));
 }
@@ -4851,6 +4863,8 @@ function cartPanel(withTitle){
   const subEl = h('p',{class:'total'}); const err = h('p',{class:'err'});
   const ship = h('input',{type:'number',min:'0',step:'any',inputmode:'decimal',placeholder:'0.00',value:C.ship});
   const note = h('input',{type:'text',placeholder:'Optional note',autocomplete:'off',value:C.note});
+  const feeIn = h('input',{type:'checkbox',checked:!!C.cardFee}); const stripeIn = h('input',{type:'checkbox',checked:!!C.cardPay});
+  feeIn.addEventListener('change', ()=>{ C.cardFee = feeIn.checked; recalc(); saveCart(); }); stripeIn.addEventListener('change', ()=>{ C.cardPay = stripeIn.checked; saveCart(); });
   const dateIn = h('input',{type:'date',value:C.date || localDay(nowIso()),max:localDay(nowIso())});
   dateIn.addEventListener('change', ()=>{ C.date = dateIn.value===localDay(nowIso()) ? '' : dateIn.value; });
   const groupUpd = [];
@@ -4858,8 +4872,8 @@ function cartPanel(withTitle){
     groupUpd.forEach(f=>f());
     C.lines.forEach(ln=>{ const r = refs.get(ln.uid); const p = cartPrice(ln); if (r){ if (!ln.touched) r.price.value = String(r.per ? cartCasePrice(ln) : p); r.total.textContent = money(cartLineTotal(ln));
       if (r.pcs) r.pcs.textContent = fmtN(int(ln.qty))+' pieces ('+fmtN(r.per)+' per case)'+(int(ln.qty) ? ' · '+money(round4(cartCasePrice(ln)/r.per))+' each' : ''); } });
-    const sh = num(ship.value), u = cartUnits();
-    subEl.textContent = u ? u+' item'+(u===1?'':'s')+' · Subtotal '+money(cartSub())+(sh>0 ? ' · Total '+money(round2(cartSub()+sh)) : '') : '';
+    const sh = num(ship.value), u = cartUnits(), b = round2(cartSub()+sh), fee = C.cardFee ? cardFeeAmt({cardFeePct:CARD_FEE_PCT}, b) : 0;
+    subEl.textContent = u ? u+' item'+(u===1?'':'s')+' · Subtotal '+money(cartSub())+(fee>0 ? ' · Card fee '+money(fee) : '')+(sh>0 || fee>0 ? ' · Total '+money(round2(b+fee)) : '') : '';
     updateCartBar();
   };
   ship.addEventListener('input', ()=>{ C.ship = ship.value; recalc(); }); note.addEventListener('input', ()=>{ C.note = note.value; });
@@ -4946,6 +4960,8 @@ function cartPanel(withTitle){
     C.lines.length > 1 ? h('div',{}, h('div',{class:'lbl'},'Set price level for all items'), h('div',{class:'chips lvchips'}, [['auto','Auto'],['small','Small'],['medium','Medium'],['large','Large']].map(([k,l])=>h('button',{class:'chip',type:'button',onclick:()=>{ C.lines.forEach(x=>{ x.level = k; x.touched = false; }); drawCart(); }}, l)))) : null,
     ...(lines.length ? lines : [h('p',{class:'empty',style:'padding:14px 0'},'Cart is empty. Tap Add to cart on any item.')]),
     h('div',{class:'grid2',style:'margin-top:10px'}, field('Shipping ($)', ship), field('Note', note)),
+    h('label',{class:'chk',style:'margin:2px 0 8px'}, feeIn, h('span',{}, 'Add a '+CARD_FEE_PCT+'% card fee')),
+    cardPayOn() ? h('label',{class:'chk',style:'margin:0 0 8px'}, stripeIn, h('span',{}, 'Pay by card (Stripe) on this invoice')) : null,
     field('Invoice date', dateIn, 'The day of the sale. Change it to count a sale on the day it happened, for example a weekend sale entered on Monday.'),
     subEl, err, btn);
   recalc();
@@ -4992,12 +5008,13 @@ function cartPanel(withTitle){
       }
       if (state.settingsSaved) await state.db.doc('customers/'+customerId).update({bracket:bracketOf(baseSpent+round2(grand), state.settings.medium, state.settings.large)});
       const sh = round2(num(ship.value)), nt = note.value.trim();
-      const tok = cardPayOn() ? {payToken:state.payApi.newToken()} : {};   // its Pay by card link
-      if (sh>0 || nt || carry || tok.payToken) await saveInvoiceMeta(invNo, Object.assign({shipping:sh, note:nt}, carry ? {carry:true} : {}, tok));
+      const tok = cardPayOn() && C.cardPay ? {cardPay:true, payToken:state.payApi.newToken()} : {};   // its Pay by card link
+      const fee = C.cardFee ? {cardFeePct:CARD_FEE_PCT} : {};
+      if (sh>0 || nt || carry || tok.payToken || fee.cardFeePct) await saveInvoiceMeta(invNo, Object.assign({shipping:sh, note:nt}, carry ? {carry:true} : {}, tok, fee));
     });
     if (ok){
       if (C.portalOrder) portalInvoiced(C.portalOrder, invNo);
-      Object.assign(state.cart, {cid:'', lines:[], ship:'', note:'', newName:'', newHandle:'', newType:'', date:'', carry:null, portalOrder:null});
+      Object.assign(state.cart, {cid:'', lines:[], ship:'', note:'', newName:'', newHandle:'', newType:'', date:'', carry:null, portalOrder:null, cardFee:false, cardPay:false});
       if (cartHost && cartHost.id!=='cartDock') closeSheet();
       drawCart(); toast('Created '+invNo+' · '+money(grand)); setTimeout(()=>openInvoice(invNo), 400);
     } else btn.disabled = false;

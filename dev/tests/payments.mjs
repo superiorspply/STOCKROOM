@@ -61,6 +61,13 @@ try {
   // The invoice gets its own Pay by card link.
   await P.waitForTimeout(1200);
   await openInv('INV-0002');
+  check(!(await P.locator('.sheet').getByRole('link', {name:'Open link'}).count()), 'an invoice has no Pay by card link until it is switched on');
+  await P.locator('.sheet').getByText('Pay by card (Stripe) on this invoice').click();
+  await P.getByText('Pay by card is on for this invoice').waitFor({timeout:10000});
+  await P.locator('.sheet').getByText('Add a 3% card fee').click();
+  await P.getByText('3% card fee added').waitFor({timeout:10000});
+  await P.waitForTimeout(500);
+  check((await P.locator('.sheet .ihb').first().textContent()).includes('48.93'), 'the 3% card fee is added to the invoice total ($47.50 + $1.43)');
   const link = await P.locator('.sheet').getByRole('link', {name:'Open link'}).getAttribute('href', {timeout:10000});
   check(/\/pay\.html\?t=p[0-9a-f]{48}$/.test(link), 'the invoice gets a Pay by card link: ' + link);
   await P.locator('.sheet').getByRole('button', {name:'Text payment link'}).click();
@@ -71,17 +78,17 @@ try {
   // A customer pays it (the webhook records it).
   const cctx = await context(b), C = await page(cctx, errs);
   await C.goto(link);
-  await C.getByText('$47.50').first().waitFor({timeout:10000});
+  await C.getByText('$48.93').first().waitFor({timeout:10000});
   check(await C.locator('.co', {hasText:'Card Pay Co'}).isVisible(), 'the pay page shows the company and what is owed');
-  await C.getByRole('button', {name:'Pay $47.50 by card'}).click();
+  await C.getByRole('button', {name:'Pay $48.93 by card'}).click();
   await C.getByText('Payment received. Thank you!').waitFor({timeout:15000});
   check(C.url().includes('&s=cs_test_'), 'Stripe sends the customer back to the pay page');
   m = await mock();
   const ses = m.sessions[m.sessions.length - 1];
-  check(ses.amount_total === 4750 && /Invoice INV-0002/.test(ses.name), 'Checkout charges $47.50 for INV-0002');
+  check(ses.amount_total === 4893 && /Invoice INV-0002/.test(ses.name), 'Checkout charges $48.93 (with the card fee) for INV-0002');
   await P.waitForTimeout(1500);
   const paid = await meta('INV-0002'), pays = paid.payments || [];
-  check(paid.paid === true && pays.length === 1 && pays[0].method === 'Card (Stripe)' && pays[0].amount === 47.5, 'the invoice is marked paid by card in Stockroom');
+  check(paid.paid === true && pays.length === 1 && pays[0].method === 'Card (Stripe)' && pays[0].amount === 48.93, 'the invoice is marked paid by card in Stockroom');
   await C.reload(); await C.getByText(/Payment received|This invoice is paid/).waitFor({timeout:10000});
   await C.goto(link); await C.getByText('This invoice is paid.').waitFor({timeout:10000}); check(true, 'opening the link again says it is paid');
 
@@ -95,7 +102,7 @@ try {
   await P.evaluate(async () => {
     const db = await window.claude.use('db');
     await db.doc('sales/s3').set({itemId:'x', sku:'SS-1', name:'Widget', qty:1, unitPrice:5, unitCost:1, total:5, customerId:'c1', customerName:'Jamie Rivera', invoiceNo:'INV-0003', at:new Date().toISOString()});
-    await db.doc('invoices/INV-0003').set({carry:true});
+    await db.doc('invoices/INV-0003').set({carry:true, cardPay:true});
   });
   await P.waitForTimeout(800);
   await openInv('INV-0003');
@@ -111,6 +118,26 @@ try {
   check(both.every(x => x.paid === true) && both[0].pays[0].amount === 10 && /paid with INV-0003/.test(both[0].pays[0].note) && both[1].pays[0].amount === 5, 'the earlier balance is paid first, then the new invoice');
   await fetch(API + '/mock-stripe-pay/late', {method:'POST', body:JSON.stringify({on:false})});
 
+  // The cart: ticking the card fee and Pay by card makes an invoice with both.
+  await closeAll();
+  await P.evaluate(async () => { const db = await window.claude.use('db'); await db.doc('items/w9').set({sku:'SS-9', name:'Squishy', category:'Other products', qty:50, cost:1, price:10, tiers:[], createdAt:new Date().toISOString()}); });
+  await P.waitForTimeout(800);
+  await P.getByRole('tab', {name:'Inventory'}).click();
+  await P.locator('[data-cartid]').first().click();
+  const cart = P.locator('#cartDock');   // the cart sits beside the inventory on a desktop
+  await cart.locator('select').first().selectOption({label:'Jamie Rivera'});
+  await cart.getByLabel('Shipping ($)').fill('10');
+  await cart.getByText('Add a 3% card fee').click();
+  await cart.getByText('Pay by card (Stripe) on this invoice').click();
+  await P.waitForTimeout(300);
+  if (process.env.SHOTS) await cart.screenshot({path:process.env.SHOTS + '/cart-card-fee.png'});
+  check(/Card fee \$0\.60 · Total \$20\.60/.test(await cart.locator("p.total").textContent()), 'the cart shows the card fee and the total ($10 + $10 shipping + 3%)');
+  await P.getByRole('button', {name:'Create invoice'}).click();
+  await P.getByRole('heading', {name:/^Invoice INV-0004/}).waitFor({timeout:10000});
+  const m4 = await meta('INV-0004');
+  check(m4.cardFeePct === 3 && m4.cardPay === true && /^p[0-9a-f]{48}$/.test(m4.payToken || ''), 'the new invoice keeps the card fee and has its Pay by card link');
+  if (process.env.SHOTS){ await P.locator('.sheet .paybox').scrollIntoViewIfNeeded(); await P.locator('.sheet').screenshot({path:process.env.SHOTS + '/invoice-card-fee.png'}); }
+
   // Turning it off removes the webhook and the links.
   await P.keyboard.press('Escape'); await P.waitForTimeout(300);
   await P.locator('#exportBtn').click();
@@ -120,7 +147,7 @@ try {
   await P.waitForTimeout(1500);
   m = await mock();
   check(m.hooks.find(x => x.id === hook.id).deleted && !(await P.evaluate(async () => (await window.claude.use('payments')).status())).connected, 'turning card payments off removes the Stripe webhook');
-} catch(e){ results.push('FAIL ' + (e.message || e).toString().split('\n')[0]); }
+} catch(e){ results.push('FAIL ' + (e.message || e).toString().split('\n').slice(0,3).join(' | ')); }
 await b.close();
 for (const r of results) console.log(r);
 for (const e of errs) console.log('  ' + e);

@@ -1857,7 +1857,9 @@ const UPS_SERVICES = [['03','UPS Ground'],['93','UPS Ground Saver'],['12','UPS 3
 const upsName = c => (UPS_SERVICES.find(x=>x[0]===c) || [c, 'UPS'])[1];
 function refreshUps(){
   const again = ()=>{ if (state.tab==='ups' && host && !document.querySelector('#modalRoot .sheet')) renderList(); };
-  return window.claude.use('ups').then(u=>u.status()).then(st=>{ state.ups = st; again(); return st; }).catch(()=>{ state.ups = null; again(); return null; });
+  // UPS shows only for companies support has switched it on for (ups_settings).
+  const onOff = ()=>{ const was = state.upsOn; state.upsOn = !!(state.ups && state.ups.enabled); const b = document.querySelector('.tabs [data-tab="ups"]'); if (b) b.hidden = !(state.canWrite && state.upsOn); if (state.tab==='ups' && !state.upsOn && host) renderTab(); else if (was!==state.upsOn && host && !document.querySelector('#modalRoot .sheet')) renderList(); };
+  return window.claude.use('ups').then(u=>u.status()).then(st=>{ state.ups = st; onOff(); again(); return st; }).catch(()=>{ state.ups = null; onOff(); again(); return null; });
 }
 const upsReady = () => !!(state.ups && state.ups.ready);
 const canUps = () => state.canWrite && upsReady();
@@ -2169,7 +2171,8 @@ function trackPatch(t){
   const st = delivered ? 'Delivered'+(t.delivered_at ? ' '+ymdText(t.delivered_at) : '') : (t.status||'')+(t.eta ? ' · arrives '+ymdText(t.eta, true) : '');
   return {trackStatus:st, trackCode:t.code||'', delivered, trackEta:t.eta||'', trackedAt:nowIso()};
 }
-const upsTrackDue = m => !!(m && m.carrier==='UPS' && m.tracking && m.shipStatus==='shipped' && !m.delivered && !(Date.now()-Date.parse(m.trackedAt||0) < 60*60*1000));
+// Test labels (UPS's test system) have a made-up tracking number, so they are never tracked.
+const upsTrackDue = m => !!(m && m.carrier==='UPS' && m.tracking && m.shipStatus==='shipped' && !m.delivered && !m.labelTest && !(Date.now()-Date.parse(m.trackedAt||0) < 60*60*1000));
 const upsBusy = new Set(), upsFailed = {};
 async function refreshTracking(keys){
   if (!canUps() || !state.db) return 0;
@@ -2339,7 +2342,7 @@ const shipBusy = new Set(), shipFailed = {};
 async function refreshShipTracking(ids){
   if (!canUps() || !state.db) return 0;
   const due = ids.map(shipOne).filter(x=>x && !x.voided && !shipBusy.has(x.id) && !(Date.now()-(shipFailed[x.id]||0) < 10*60*1000)
-    && upsTrackDue({carrier:'UPS', tracking:x.tracking, shipStatus:'shipped', delivered:x.delivered, trackedAt:x.trackedAt})).slice(0, 10);
+    && upsTrackDue({carrier:'UPS', tracking:x.tracking, shipStatus:'shipped', delivered:x.delivered, trackedAt:x.trackedAt, labelTest:x.test})).slice(0, 10);
   if (!due.length) return 0;
   due.forEach(x=>shipBusy.add(x.id));
   let n = 0;
@@ -6145,7 +6148,7 @@ function openExport(){
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('inventory-'+day+'.csv',[['SKU','Name','Category','Quantity','Sizes (pairs)','Cost','Small price','Medium price','Large price','Location','Queued','Notes','Received']].concat(state.items.map(i=>[i.sku,i.name,catLabel(i.category),i.qty,csvSizes(i),i.cost,tierPrices(i).small,tierPrices(i).medium,tierPrices(i).large,i.location,i.queued?'yes':'no',i.notes,i.createdAt])))},'Inventory'),
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('customers-'+day+'.csv',[['Name','Type','Size','Handle','Phone','Email','Addresses','Notes','Added']].concat(state.customers.map(c=>[c.name,ctypeLabel(c.type),c.bracket,c.handle,c.phone,c.email,addrList(c).map(a=>(a.label?a.label+': ':'')+a.text.replace(/\n/g,', ')).join(' | '),c.notes,c.createdAt])))},'Customers'),
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openExport())},'StockX settings') : null,
-      state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openExport())},'UPS shipping settings') : null,
+      state.isAdmin && state.upsOn ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openExport())},'UPS shipping settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openEmailSettings(()=>openExport())},'Email settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openCardPaySetup(()=>openExport())}, cardPayOn() ? 'Card payments (Stripe): on' : 'Card payments (Stripe)') : null,
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('sales-'+day+'.csv',[['Date','Invoice','SKU','Item','Quantity','Unit price','Total','Customer','Note']].concat(state.sales.map(s=>[s.at,s.invoiceNo||'',s.sku,s.name,s.qty,s.unitPrice,s.total,s.customerName,s.note])))},'Sales'))), {noFocus:true});
@@ -6710,7 +6713,7 @@ function renderList(){
 
 function renderTab(){
   if (!state.isAdmin && ['reports','purchases','accountant','portal','sell'].includes(state.tab)) state.tab = 'inventory';
-  if (state.tab==='ups' && !state.canWrite) state.tab = 'orders';
+  if (state.tab==='ups' && (!state.canWrite || state.upsOn===false)) state.tab = 'orders';
   /* Order portal and Sell to us are tabs of their own (in the sidebar on desktop, under More on phones) */
   if (state.tab==='reports' && state.rview==='portal'){ state.tab = 'portal'; state.rview = 'sales'; }
   if (state.tab==='purchases' && state.pview==='sell'){ state.tab = 'sell'; state.pview = 'list'; }
@@ -6718,7 +6721,7 @@ function renderTab(){
   const more = $('#moreTab'); more.hidden = !state.isAdmin; more.setAttribute('aria-selected', String(['portal','sell','purchases','ups','accountant','reports'].includes(state.tab)));
   document.querySelectorAll('.tabs button[data-tab]').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (['reports','purchases','portal','sell'].includes(b.dataset.tab)) b.hidden = !state.isAdmin;
     if (b.dataset.tab==='accountant') b.hidden = !(state.isAdmin && state.tiktokOn);
-    if (b.dataset.tab==='ups') b.hidden = !state.canWrite; });
+    if (b.dataset.tab==='ups') b.hidden = !(state.canWrite && state.upsOn); });
   const view = $('#view'); view.replaceChildren();
   if (state.tab==='inventory'){
     view.append(h('div',{class:'searchrow'}, h('input',{class:'search',type:'search',placeholder:'Search or scan a SKU',value:state.q,autocomplete:'off',autocapitalize:'off',autocorrect:'off','aria-label':'Search inventory',oninput:e=>{ state.q = e.target.value; renderList(); }}), h('button',{class:'btn primary',type:'button',onclick:openScanner,'aria-label':'Scan a barcode'},'Scan')));

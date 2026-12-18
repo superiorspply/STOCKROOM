@@ -307,8 +307,9 @@ Deno.serve(async (req) => {
       }));
       const { data: saved, error } = await admin.from("ups_labels").insert(rows).select("id, tracking");
       if (error) throw new Fail(500, "The label was bought (tracking " + boxes[0].tracking + ") but could not be saved: " + error.message);
-      const idOf = (t: string) => (saved || []).find((x: Record<string, string>) => x.tracking === t)?.id;
-      const all = boxes.map((b) => ({ id: idOf(b.tracking), tracking: b.tracking, format: b.format, label: b.label }));
+      // Rows come back in the order they were sent; UPS's test system gives every box the same tracking number.
+      const idOf = (t: string, i: number) => (saved || [])[i]?.tracking === t ? (saved || [])[i].id : (saved || []).find((x: Record<string, string>) => x.tracking === t)?.id;
+      const all = boxes.map((b, i) => ({ id: idOf(b.tracking, i), tracking: b.tracking, format: b.format, label: b.label }));
       return reply(200, { id: all[0].id, tracking: all[0].tracking, shipment_id: shipmentId, service, service_name: serviceName(service),
         cost, format: all[0].format, label: all[0].label, boxes: all, test_mode: link.test_mode });
     }
@@ -317,10 +318,18 @@ Deno.serve(async (req) => {
       await rpc("ups_require_staff", { cid });
       const id = clean(body.id);
       if (!/^[0-9a-f-]{36}$/i.test(id)) return reply(400, { error: "Which label?", code: "bad_request" });
-      const { data: lab, error } = await admin.from("ups_labels").select("id, shipment_id, voided_at").eq("company_id", cid).eq("id", id).maybeSingle();
+      const { data: lab, error } = await admin.from("ups_labels").select("id, shipment_id, voided_at, test_mode, created_at").eq("company_id", cid).eq("id", id).maybeSingle();
       if (error) throw new Fail(500, error.message);
       if (!lab) return reply(404, { error: "That label was not found.", code: "not_found" });
       if (lab.voided_at) return reply(200, { ok: true });
+      // A test label was never charged and its tracking number is made up, so it is voided here without asking UPS
+      // (which also works after test mode has been switched off). Only that one purchase's boxes are voided.
+      if (lab.test_mode) {
+        const { error: e3 } = await admin.from("ups_labels").update({ voided_at: new Date().toISOString() })
+          .eq("company_id", cid).eq("test_mode", true).eq("shipment_id", lab.shipment_id).eq("created_at", lab.created_at);
+        if (e3) throw new Fail(500, e3.message);
+        return reply(200, { ok: true });
+      }
       const link = await ready(cid);
       const r = await ups(cid, link, "DELETE", "/api/shipments/" + VERSION + "/void/cancel/" + encodeURIComponent(lab.shipment_id));
       if (!r.ok) throw failed(r);

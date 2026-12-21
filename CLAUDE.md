@@ -13,7 +13,7 @@ A multi-company inventory, orders and sales web app, live at https://stockroomin
   - the sign-in gate, company picker, account/team sheet and backup import
 
   `STOCKROOM.brand()` and `STOCKROOM.logo()` give the current company's name and logo.
-- Look: near-black with one lime accent (`--accent`, for the main action and the selected tab), Geist for text and Russo One slanted (`--fn`, motorsport-style lettering) for big figures, after the Stream2Scale site in `mentorship/`. Danger stays `--bad`; invoices, PDFs, the TV and the support bar keep their own colours.
+- Look: near-black with one lime accent (`--accent`, for the main action and the selected tab), Geist for text and Russo One slanted (`--fn`, motorsport-style lettering) for big figures, after the Stream2Scale site in `mentorship/`. Danger stays `--bad`; the customer pages (`order.html`, `sell.html`, `pay.html`) use the lime too; invoices, PDFs, the TV and the support bar keep their own colours.
 - Phones: the bottom bar holds Home, Inventory, Customers, Orders, Sales and **More** (owners/admins; `#moreTab`, `openMore`), a sheet with Order portal, Sell to us, Buying, Accountant and Reports; More carries the waiting count and is selected while one of those is open. Tests on phones open those through `goTab` in `dev/tests/helpers.mjs`.
 - Home's **Full width** button (`setHomeWide`, desktop only, kept in `localStorage` `stockroom_home_wide`) hides the right column and shrinks the sidebar to icons (`body.homewide`).
 - `config.js`: Supabase URL and anon key (public by design).

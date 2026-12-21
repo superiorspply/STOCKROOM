@@ -176,6 +176,11 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .field input:focus,.field select:focus,.field textarea:focus{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
 .field textarea{min-height:64px;resize:vertical}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cardstage{display:flex;justify-content:center;min-height:300px;margin:10px 0 0}
+.cardstage img{display:block;max-width:100%;max-height:56vh;border-radius:14px;border:1px solid var(--line)}
+.cardstage.many{justify-content:flex-start;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.foot .btn[hidden]{display:none}
+.cardstage.many img{flex:none;max-width:82%;scroll-snap-align:center}
 .check{display:flex;gap:10px;align-items:center;margin:2px 0 14px;font-size:14px}
 .check input{width:20px;height:20px;accent-color:var(--accent)}
 .err{color:var(--bad);font-size:13px;min-height:18px;margin:0 0 8px}
@@ -1178,6 +1183,216 @@ async function makePdf(rows, k, cs, withPhotos, title){
   return doc.output('blob');
 }
 
+/* ---------- product cards (share to Instagram) ---------- */
+// A finished picture of an item with Stockroom's branding: a ticket with the photo on top and the name, sizes, price
+// and a call to action under it. Drawn on a canvas at Instagram's sizes; costs, stock counts and bins never go on it.
+const CARD_SHAPES = {post:{label:'Post', w:1080, h:1350, top:60, bottom:56}, story:{label:'Story', w:1080, h:1920, top:260, bottom:330}};
+const CARD_MAX = 20;   // the most pictures Instagram takes in one post
+const CARD_FN = '"Russo One","Helvetica Neue",sans-serif', CARD_FT = 'Geist,"Helvetica Neue",Arial,sans-serif';
+const cardMoney = n => money(n).replace(/\.00$/, '');
+const cardPrefsKey = () => 'stockroom_cards_'+((window.STOCKROOM && STOCKROOM.company && STOCKROOM.company.id) || '');
+function cardPrefs(){
+  let p = null; try { p = JSON.parse(localStorage.getItem(cardPrefsKey()) || 'null'); } catch(e){}
+  return Object.assign({shape:'post', tier:'small', sizes:true, cta:'DM to order'}, p || {});
+}
+function saveCardPrefs(p){ try { localStorage.setItem(cardPrefsKey(), JSON.stringify(p)); } catch(e){} }
+function cardImage(src){
+  return new Promise(res=>{ if (!src) return res(null); const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = ()=>res(im); im.onerror = ()=>res(null); im.src = src; });
+}
+// The canvas can only use fonts that have loaded; carry on with the fallbacks if they don't.
+function cardFonts(){
+  if (!document.fonts || !document.fonts.load) return Promise.resolve();
+  return Promise.race([Promise.all(['400 40px "Russo One"','500 40px Geist','700 40px Geist'].map(f=>document.fonts.load(f))), new Promise(r=>setTimeout(r, 4000))]).catch(()=>{});
+}
+// The photo's background colour when its edges are one plain colour (a product shot), else null.
+function plainEdge(im){
+  const n = 40, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d', {willReadFrequently:true}); g.fillStyle = '#fff'; g.fillRect(0, 0, n, n); g.drawImage(im, 0, 0, n, n);
+  const d = g.getImageData(0, 0, n, n).data, px = [];
+  for (let k=0; k<n; k++) for (const [x,y] of [[k,0],[k,n-1],[0,k],[n-1,k]]){ const o = (y*n + x)*4; px.push([d[o], d[o+1], d[o+2]]); }
+  const mid = [0,1,2].map(i=>px.map(p=>p[i]).sort((a,b)=>a-b)[px.length >> 1]);
+  const off = px.filter(p=>Math.max(...p.map((v,i)=>Math.abs(v - mid[i]))) > 14).length;
+  return off <= px.length*0.06 ? 'rgb('+mid.join(',')+')' : null;
+}
+// Stockroom's box (icons/icon.svg), drawn as paths.
+function drawBox(g, x, y, size){
+  g.save(); g.translate(x, y); g.scale(size/320, size/320); g.translate(-96, -102); g.lineJoin = 'round';
+  for (const [d, col, w] of [['M256 116 402 190 256 264 110 190Z','#ffffff',14], ['M110 190 256 264 256 418 110 344Z','#e9e8e3',14], ['M256 264 402 190 402 344 256 418Z','#cfcec8',14],
+    ['M172 159 196 147 342 221 318 233Z','#c9f27a',2], ['M318 233 342 221 342 280 318 292Z','#9fcb52',2]]){
+    const p = new Path2D(d); g.fillStyle = g.strokeStyle = col; g.lineWidth = w; g.fill(p); g.stroke(p);
+  }
+  g.restore();
+}
+function roundPath(g, x, y, w, h2, r){ g.beginPath(); g.moveTo(x+r, y); g.arcTo(x+w, y, x+w, y+h2, r); g.arcTo(x+w, y+h2, x, y+h2, r); g.arcTo(x, y+h2, x, y, r); g.arcTo(x, y, x+w, y, r); g.closePath(); }
+// Slanted Russo One, as in the app. Skewed by hand so every browser slants it the same.
+function slantText(g, t, x, y, px, col){ g.save(); g.translate(x, y); g.transform(1, 0, -0.19, 1, 0, 0); g.font = '400 '+px+'px '+CARD_FN; g.fillStyle = col; g.fillText(t, 0, 0); const w = g.measureText(t).width; g.restore(); return w; }
+function cardClip(g, t, maxW){ if (g.measureText(t).width <= maxW) return t; const a = Array.from(t); while (a.length && g.measureText(a.join('').trimEnd()+'…').width > maxW) a.pop(); return a.join('').trimEnd()+'…'; }
+function cardLines(g, text, maxW){
+  const out = []; let cur = '';
+  for (const w of String(text||'').trim().split(/\s+/)){ const t = cur ? cur+' '+w : w; if (cur && g.measureText(t).width > maxW){ out.push(cur); cur = w; } else cur = t; }
+  if (cur) out.push(cur); return out;
+}
+function cardName(g, text, maxW){
+  for (let px=64; px>=42; px-=2){ g.font = '700 '+px+'px '+CARD_FT; const l = cardLines(g, text, maxW); if (l.length<=2 && l.every(t=>g.measureText(t).width<=maxW)) return {px, lines:l}; }
+  g.font = '700 42px '+CARD_FT; const l = cardLines(g, text, maxW);
+  if (l.length>3) l.splice(2, l.length, l.slice(2).join(' '));
+  return {px:42, lines:l.map(t=>cardClip(g, t, maxW))};
+}
+function cardPrice(it, o){ return o.tier==='none' ? 0 : num(tierPrices(it)[o.tier]); }
+const cardSizes = it => isSized(it) && it.qty>0 ? sizeEntries(it).filter(([k,v])=>v>0 && k!=='Unsized').map(([k])=>k) : [];
+// Where each size chip goes: at most two rows, then "+3".
+function cardChips(g, sizes, maxW){
+  const H = 54, gap = 10, w = t => Math.max(64, Math.ceil(g.measureText(t).width) + 36), out = [];
+  g.font = '600 28px '+CARD_FT;
+  let x = 0, row = 0;
+  for (let i=0; i<sizes.length; i++){
+    const cw = w(sizes[i]);
+    if (x + cw > maxW){ row++; x = 0; }
+    if (row > 1){ let left = sizes.length - i, last = out[out.length-1]; while (last && last.x + w('+'+left) > maxW){ out.pop(); left++; last = out[out.length-1]; }
+      out.pop(); out.push({t:'+'+(left+1), x:last.x, y:last.y, w:w('+'+(left+1)), h:H}); return {list:out, h:H*2+gap}; }
+    out.push({t:sizes[i], x, y:row*(H+gap), w:cw, h:H}); x += cw + gap;
+  }
+  return {list:out, h:out.length ? (row+1)*H + row*gap : 0};
+}
+async function drawCard(cv, it, o){
+  const S = CARD_SHAPES[o.shape] || CARD_SHAPES.post, W = S.w, H = S.h, M = 60, IN = 44, LIME = '#c9f27a', INK = '#0a0b08', BODY = '#15181a';
+  const [im, logo] = await Promise.all([cardImage(it.photoId ? photoSrc(it.photoId) : ''), cardImage(LOGO), cardFonts()]);
+  cv.width = W; cv.height = H; const g = cv.getContext('2d'); g.textBaseline = 'alphabetic'; g.imageSmoothingQuality = 'high';
+
+  // Backdrop: near-black, a lime glow and slanted speed lines.
+  g.fillStyle = '#08090a'; g.fillRect(0, 0, W, H);
+  for (const [x, y, r, a] of [[W*0.95, H*0.04, W*0.85, 0.26], [0, H, W*0.8, 0.14]]){ const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(201,242,122,'+a+')'); gr.addColorStop(1, 'rgba(201,242,122,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H); }
+  g.strokeStyle = 'rgba(255,255,255,.035)'; g.lineWidth = 2; g.beginPath(); for (let x=-H; x<W+H; x+=54){ g.moveTo(x, H); g.lineTo(x + H*0.35, 0); } g.stroke();
+
+  // Header: the Stockroom logo, and whether it's in stock.
+  drawBox(g, M, S.top, 84); slantText(g, 'STOCKROOM', M+106, S.top+63, 58, '#fff');
+  const tag = it.qty>0 ? 'IN STOCK' : 'SOLD OUT'; g.font = '700 26px '+CARD_FT; const tw = g.measureText(tag).width + 48;
+  roundPath(g, W-M-tw, S.top+16, tw, 54, 27); if (it.qty>0){ g.fillStyle = LIME; g.fill(); } else { g.strokeStyle = '#8b9094'; g.lineWidth = 2; g.stroke(); }
+  g.fillStyle = it.qty>0 ? INK : '#c4c8cb'; g.fillText(tag, W-M-tw+24, S.top+52);
+
+  // Measure the details, so the photo gets all the room that is left.
+  const cx = M+IN, cw = W-2*M-2*IN, nm = cardName(g, it.name || 'Item', cw), lh = Math.round(nm.px*1.14);
+  const sz = o.sizes ? cardSizes(it) : [], chips = cardChips(g, sz, cw), price = cardPrice(it, o), cta = String(o.cta||'').trim();
+  const kick = catLabel(it.category).toUpperCase() + (sz.length && !isApparel(it) ? '  ·  ' + (SIZE_SHORT[it.sizeType]||"Men's").toUpperCase() + ' SIZES' : '');
+  const detH = 44 + 26 + 18 + nm.lines.length*lh + (chips.h ? 22 + chips.h : 0) + (price>0 || cta ? 30 + 92 : 0) + 42;
+  const ty = S.top+116, tb = H-S.bottom-84, py = tb-detH, ph = py-ty, TW = W-2*M;   // ticket top and bottom, and the tear line
+
+  // The ticket.
+  g.save(); g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 60; g.shadowOffsetY = 24; roundPath(g, M, ty, TW, tb-ty, 44); g.fillStyle = BODY; g.fill(); g.restore();
+  g.save(); roundPath(g, M, ty, TW, tb-ty, 44); g.clip(); g.beginPath(); g.rect(M, ty, TW, ph); g.clip();
+  if (im){
+    const plain = plainEdge(im), fit = Math.min(TW/im.width, ph/im.height), fill = Math.max(TW/im.width, ph/im.height);
+    const put = (sc, src) => { const w = im.width*sc, hh = im.height*sc; g.drawImage(src || im, M+(TW-w)/2, ty+(ph-hh)/2, w, hh); };
+    if (plain){ g.fillStyle = plain; g.fillRect(M, ty, TW, ph); put(fit*0.96); }
+    else if (fit/fill >= 0.8) put(fill);
+    else {   // the whole photo, over a soft, darkened copy of itself (shrunk to a few pixels, so it blurs in every browser)
+      const s = document.createElement('canvas'); s.width = 20; s.height = Math.max(2, Math.round(20*im.height/im.width)); s.getContext('2d').drawImage(im, 0, 0, s.width, s.height);
+      put(fill*1.15, s); g.fillStyle = 'rgba(8,9,10,.45)'; g.fillRect(M, ty, TW, ph); put(fit);
+    }
+  } else {
+    const gr = g.createLinearGradient(M, ty, M+TW, ty+ph); gr.addColorStop(0, '#23282b'); gr.addColorStop(1, '#101214'); g.fillStyle = gr; g.fillRect(M, ty, TW, ph);
+    const b = Math.min(360, ph*0.6); drawBox(g, M+(TW-b)/2, ty+(ph-b)/2, b);
+  }
+  g.restore();
+  // The tear line: a notch each side and a dashed line between.
+  g.fillStyle = '#0b0d0c'; for (const x of [M, W-M]){ g.beginPath(); g.arc(x, py, 24, 0, Math.PI*2); g.fill(); }
+  g.save(); g.setLineDash([12, 12]); g.strokeStyle = 'rgba(255,255,255,.2)'; g.lineWidth = 3; g.beginPath(); g.moveTo(M+40, py+1); g.lineTo(W-M-40, py+1); g.stroke(); g.restore();
+
+  // Details.
+  let y = py+44;
+  g.font = '700 26px '+CARD_FT; g.fillStyle = LIME; g.fillText(kick, cx, y+23); y += 26+18;
+  g.font = '700 '+nm.px+'px '+CARD_FT; g.fillStyle = '#fff'; nm.lines.forEach((t, i)=>g.fillText(t, cx, y + i*lh + Math.round(nm.px*0.9))); y += nm.lines.length*lh;
+  if (chips.h){ y += 22; g.font = '600 28px '+CARD_FT;
+    for (const c of chips.list){ roundPath(g, cx+c.x, y+c.y, c.w, c.h, 14); g.fillStyle = '#262b2e'; g.fill(); g.fillStyle = '#eef0f0'; g.textAlign = 'center'; g.fillText(c.t, cx+c.x+c.w/2, y+c.y+37); g.textAlign = 'left'; } y += chips.h; }
+  if (price>0 || cta){ y += 30;
+    let used = 0;
+    if (price>0){ const t = cardMoney(price); let px = 92; g.font = '400 '+px+'px '+CARD_FN; const max = cta ? cw*0.55 : cw; while (px>40 && g.measureText(t).width > max){ px -= 4; g.font = '400 '+px+'px '+CARD_FN; } used = slantText(g, t, cx, y+46+px*0.36, px, '#fff') + 50; }
+    if (cta){ const room = cw-used; let px = 38; g.font = '700 '+px+'px '+CARD_FT; while (px>24 && g.measureText(cta).width+80 > room){ px -= 2; g.font = '700 '+px+'px '+CARD_FT; }
+      const t = cardClip(g, cta, room-60), w = used ? Math.min(room, g.measureText(t).width+88) : cw, x = cx+cw-w;
+      roundPath(g, x, y, w, 92, 46); g.fillStyle = LIME; g.fill(); g.fillStyle = INK; g.textAlign = 'center'; g.fillText(t, x+w/2, y+46+px*0.36); g.textAlign = 'left'; }
+  }
+
+  // Footer: whose item it is, and Stockroom's address.
+  const fy = H-S.bottom-52; let fx = M;
+  if (logo){ g.save(); roundPath(g, M, fy, 52, 52, 14); g.clip(); const sc = Math.max(52/logo.width, 52/logo.height); g.drawImage(logo, M+(52-logo.width*sc)/2, fy+(52-logo.height*sc)/2, logo.width*sc, logo.height*sc); g.restore(); fx += 68; }
+  g.font = '500 28px '+CARD_FT; const site = 'stockroominc.com', sw = g.measureText(site).width; g.fillStyle = '#9aa0a4'; g.fillText(site, W-M-sw, fy+36);
+  g.font = '700 32px '+CARD_FT; g.fillStyle = '#fff'; g.fillText(cardClip(g, BRAND(), W-M-sw-30-fx), fx, fy+37);
+  return {photo:!!im};
+}
+function openShareCards(items){
+  items = items.slice(0, CARD_MAX);
+  const o = cardPrefs(), many = items.length>1, sized = items.some(i=>cardSizes(i).length), priced = SIZES.filter(([k])=>items.some(i=>tierPrices(i)[k]>0));
+  let files = [], turn = 0, timer = null, urls = [];
+  const stage = h('div',{class:'cardstage'+(many ? ' many' : '')}), shapes = h('div',{class:'chips'}), note = h('p',{class:'hint',role:'status',style:'margin:8px 0 12px'});
+  const label = many ? items.length+' cards' : 'card';
+  const shareBtn = h('button',{class:'btn primary',type:'button',hidden:true},'Share '+label), saveBtn = h('button',{class:'btn',type:'button'},'Save '+(many ? items.length+' pictures' : 'picture'));
+  const tier = h('select',{}, h('option',{value:'none'},'No price'), priced.map(([k,l])=>h('option',{value:k}, many ? l+' price' : cardMoney(tierPrices(items[0])[k])+' ('+l+')'))); tier.value = priced.some(([k])=>k===o.tier) ? o.tier : 'none';   // an item with no price doesn't change the saved choice
+  const sizeCb = h('input',{type:'checkbox'}); sizeCb.checked = o.sizes;
+  const cta = h('input',{type:'text',maxlength:'28',value:o.cta,placeholder:'e.g. DM to order'});
+  // Order links open the item in the order portal, ready to order. Making one lets anyone with the link see the item
+  // (name, photo, sizes and the price picked here), so it is written on the item only when a link is copied.
+  const linkBox = h('div',{class:'carrybox',style:'margin:0 0 14px'});
+  const linkOf = i => state.portal.settings.url+'&item='+encodeURIComponent(i.id), live = i => state.items.find(x=>x.id===i.id) || i;
+  const drawLink = () => {
+    if (!state.isAdmin){ linkBox.hidden = true; return; }
+    const st = state.portal && state.portal.settings;
+    if (!state.portal){ linkBox.replaceChildren(h('span',{class:'hint'}, 'Loading the order link…')); return; }
+    if (!st || !st.enabled){ linkBox.replaceChildren(h('b',{}, 'Order link'), h('div',{class:'hint',style:'margin:4px 0 0'}, 'Turn on the order portal (Order portal tab) to get a link that takes people straight to '+(many ? 'these items' : 'this item')+'.')); return; }
+    const on = items.map(live).filter(i=>i.orderLink);
+    const copy = h('button',{class:'btn',type:'button',onclick:async()=>{
+      // Copied first, straight from the tap: phones refuse once anything else has been waited for.
+      const text = many ? items.map(i=>i.name+'\n'+linkOf(i)).join('\n\n') : linkOf(items[0]); let copied = true;
+      try { await navigator.clipboard.writeText(text); } catch(e){ copied = false; }
+      copy.disabled = true;
+      const ok = await write(async()=>{ for (const i of items){ const price = o.tier!=='none' && tierPrices(live(i))[o.tier]>0 ? o.tier : 'none'; await state.db.doc('items/'+i.id).update({orderLink:{price}, updatedAt:nowIso()}); const l = live(i); l.orderLink = {price}; } });
+      drawLink(); if (!ok) return;
+      if (copied) toast(many ? 'Order links copied' : 'Order link copied'); else linkBox.append(h('p',{class:'hint',style:'margin:8px 0 0;overflow-wrap:anywhere;white-space:pre-wrap'}, text));
+    }}, many ? 'Copy order links' : 'Copy order link');
+    const off = on.length ? h('button',{class:'btn',type:'button',onclick:async()=>{ off.disabled = true;
+      if (await write(async()=>{ for (const i of on){ await state.db.doc('items/'+i.id).update({orderLink:null, updatedAt:nowIso()}); live(i).orderLink = null; } })) toast(many ? 'Order links turned off' : 'Order link turned off'); drawLink(); }}, 'Turn off') : null;
+    linkBox.replaceChildren(h('b',{}, many ? 'Order links' : 'Order link'),
+      h('div',{class:'hint',style:'margin:4px 0 10px'}, 'Takes people straight to '+(many ? 'each item' : 'this item')+' to order. New people sign up on the way, and their order waits for you to approve them. Instagram only makes links tappable in a Story link sticker, your bio or a message, not in a caption.'),
+      h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'}, copy, off));
+  };
+  const drawShapes = () => shapes.replaceChildren(...Object.entries(CARD_SHAPES).map(([k,s])=>h('button',{class:'chip',type:'button','aria-pressed':String(o.shape===k),onclick:()=>{ o.shape = k; drawShapes(); redraw(); }}, s.label)));
+  async function redraw(){
+    // The files are made ahead of the tap: phones only open the share sheet straight from one.
+    const me = ++turn; clearTimeout(timer); files = []; shareBtn.disabled = saveBtn.disabled = true; saveCardPrefs(o); note.textContent = 'Drawing…';
+    const cv = document.createElement('canvas'), out = [], bare = [];
+    try {
+      for (const it of items){
+        const r = await drawCard(cv, it, o); if (me!==turn) return; if (!r.photo) bare.push(it.name);
+        const blob = await new Promise(res=>cv.toBlob(res, 'image/jpeg', 0.93)); if (me!==turn) return; if (!blob) throw new Error('no picture');
+        out.push(new File([blob], (slugify(it.name)||'item')+(many ? '-'+(out.length+1) : '')+'-'+o.shape+'.jpg', {type:'image/jpeg'}));
+      }
+    } catch(e){ if (me===turn) note.textContent = 'Could not draw the '+(many ? 'cards' : 'card')+' here. Close this and try again.'; return; }
+    files = out; urls.forEach(u=>URL.revokeObjectURL(u)); urls = files.map(f=>URL.createObjectURL(f));
+    stage.replaceChildren(...urls.map((u,i)=>h('img',{src:u,alt:'Product card for '+items[i].name})));
+    const canShare = !!(navigator.share && navigator.canShare && navigator.canShare({files}));
+    shareBtn.hidden = !canShare; saveBtn.className = canShare ? 'btn' : 'btn primary'; shareBtn.disabled = saveBtn.disabled = false;
+    note.textContent = (bare.length ? (many ? fmtN(bare.length)+' of these have' : 'This item has')+' no photo that could be loaded, so the Stockroom box is shown. ' : '')
+      + (canShare ? 'Tap Share, then pick Instagram or save to your photos.' : 'Save, then post '+(many ? 'them' : 'it')+' on Instagram.');
+  }
+  tier.addEventListener('change', ()=>{ o.tier = tier.value; redraw(); });
+  sizeCb.addEventListener('change', ()=>{ o.sizes = sizeCb.checked; redraw(); });
+  cta.addEventListener('input', ()=>{ o.cta = cta.value; turn++; shareBtn.disabled = saveBtn.disabled = true; clearTimeout(timer); timer = setTimeout(redraw, 350); });
+  shareBtn.addEventListener('click', async ()=>{ try { await navigator.share({files}); } catch(e){ if (e && e.name!=='AbortError') toast('Could not open sharing. Use Save instead.'); } });
+  saveBtn.addEventListener('click', async ()=>{
+    if (!state.dl){ toast('Saving files is not available in this view.'); return; }
+    saveBtn.disabled = true;
+    try { for (const f of files){ await state.dl.save({filename:f.name, data:f}); if (many) await new Promise(r=>setTimeout(r, 300)); } } catch(e){ if (!e || e.code!=='declined') toast('Could not save the picture.'); }
+    saveBtn.disabled = false;
+  });
+  drawShapes(); drawLink(); if (state.isAdmin && !state.portal) loadPortal(true).then(drawLink);
+  openSheet(many ? 'Share product cards' : 'Share product card', h('div',{}, shapes, stage, note,
+    h('div',{class:'grid2'}, field('Price on the card', tier), field('Button text', cta)),
+    sized ? h('label',{class:'check'}, sizeCb, 'Show sizes in stock') : null,
+    linkBox,
+    h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, shareBtn, saveBtn))), {noFocus:true});
+  onSheetClose = ()=>{ turn++; clearTimeout(timer); urls.forEach(u=>URL.revokeObjectURL(u)); };
+  redraw();
+}
+
 function openPriceList(initialCat){
   if (!state.loaded.items){ toast('Still loading. Try again in a moment.'); return; }
   let size = 'all', stockOnly = true, withPhotos = true;
@@ -1202,6 +1417,11 @@ function openPriceList(initialCat){
   const pdfBtn = h('button',{class:'btn primary',type:'button'},'');
   const htmlBtn = h('button',{class:'btn',type:'button'},'Save printable web page');
   const csvBtn = h('button',{class:'btn',type:'button'},'Save spreadsheet');
+  const cardBtn = h('button',{class:'btn',type:'button',onclick:()=>{
+    if (!picked.size){ toast('Tick the items you want cards for first.'); return; }
+    if (picked.size > CARD_MAX){ toast('Instagram takes up to '+CARD_MAX+' pictures in one post. Untick some items.'); return; }
+    openShareCards(outRows());
+  }},'');
   const day = new Date().toISOString().slice(0,10);
   const slug = () => outTitle().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
   function draw(){
@@ -1223,6 +1443,7 @@ function openPriceList(initialCat){
       ? [h('span',{}, fmtN(picked.size)+' item'+(picked.size===1?'':'s')+' ticked. Only '+(picked.size===1?'it goes':'they go')+' on the price list.'), h('button',{class:'btn',type:'button',onclick:()=>{ picked.clear(); draw(); }},'Clear')]
       : [h('span',{}, 'Tick items to make a price list of just those. Otherwise every item shown goes on it.')]));
     const n = outRows().length;
+    cardBtn.textContent = picked.size ? 'Make Instagram card'+(picked.size===1 ? '' : 's')+' ('+fmtN(picked.size)+')' : 'Make Instagram cards';
     pdfBtn.textContent = 'Save PDF to send ('+outTitle()+(n!==1 ? ', '+fmtN(n)+' items' : '')+')';
   }
   stockCb.addEventListener('change', ()=>{ stockOnly = stockCb.checked; draw(); });
@@ -1265,7 +1486,7 @@ function openPriceList(initialCat){
     listHost,
     state.isAdmin ? h('details',{class:'sizes'}, h('summary',{},'Change order sizes'),
       h('div',{class:'grid2',style:'margin-top:10px'}, field('Medium starts at (units)', medIn), field('Large starts at (units)', larIn)), sizeErr, saveSizes) : null,
-    h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, pdfBtn, htmlBtn, csvBtn))), {noFocus:true});
+    h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, pdfBtn, cardBtn, htmlBtn, csvBtn))), {noFocus:true});
 }
 
 /* ---------- invoices ---------- */
@@ -2899,7 +3120,7 @@ function portalSettingsCard(st){
   return box;
 }
 
-function openPortalAccount(userId){
+function openPortalAccount(userId, after){
   const a = (state.portal && state.portal.accounts || []).find(x=>x.user_id===userId); if (!a) return;
   const err = h('p',{class:'err'});
   const linked = a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
@@ -2932,7 +3153,7 @@ function openPortalAccount(userId){
         }
       }
     }
-    try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); }
+    try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); if (after && status==='approved') after(); }
     catch(e){ err.textContent = e.message; }
   };
   const line = portalLine;
@@ -2994,7 +3215,10 @@ function openPortalOrder(id){
     o.status==='invoiced' && o.invoice_no ? h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); openInvoice(o.invoice_no); }}, 'Open invoice '+o.invoice_no) : null,
     o.status==='new' ? h('details',{}, h('summary',{style:'cursor:pointer;color:var(--muted);font-size:14px'}, 'Decline this order'), h('div',{style:'display:grid;gap:8px;margin-top:8px'}, reply, h('div',{}, h('button',{class:'btn',type:'button',onclick:()=>setStatus('declined')}, 'Decline order')))) : null,
     err,
-    o.status==='new' ? h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:loadIntoCart}, 'Make invoice') : null,
+    // Ordered from an item's link by someone new: approve them first, so the invoice goes to the right customer.
+    o.status==='new' && a && a.status==='pending' ? [h('span',{class:'hint'}, 'They signed up from an item link and are not approved yet. Approve them, then make the invoice.'),
+      h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:()=>openPortalAccount(a.user_id, ()=>openPortalOrder(o.id))}, 'Approve customer')]
+      : o.status==='new' ? h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:loadIntoCart}, 'Make invoice') : null,
     o.status==='declined' ? h('button',{class:'btn',type:'button',onclick:()=>setStatus('new')}, 'Move back to new') : null));
 }
 // After the cart makes an invoice for a portal order, mark the order invoiced so the customer sees it.
@@ -6185,6 +6409,7 @@ function itemRow(i){
       h('button',{class:'btn',type:'button',onclick:()=>openAddStock(i.id)},'+ Stock'),
       i.qty>0 ? h('button',{class:'btn',type:'button',onclick:()=>write(()=>state.db.doc('items/'+i.id).update({queued:!i.queued,updatedAt:nowIso()}))}, i.queued ? 'Unqueue' : 'Queue') : null,
       h('button',{class:'btn',type:'button',onclick:()=>openLabel(i,false)},'Label'),
+      h('button',{class:'btn',type:'button','aria-label':'Share a product card of '+i.name,onclick:()=>openShareCards([i])},'Share'),
       h('button',{class:'btn',type:'button',onclick:()=>openItemForm(i)},'Edit')));
 }
 

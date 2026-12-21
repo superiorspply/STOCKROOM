@@ -7,6 +7,7 @@
 const CFG = window.STOCKROOM_CONFIG || {};
 const sb = window.supabase && CFG.supabaseUrl ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
 const KEY = (new URLSearchParams(location.search).get('shop') || '').trim().toLowerCase();
+const ITEM = (new URLSearchParams(location.search).get('item') || '').trim();   // an item's own order link
 const $ = s => document.querySelector(s);
 const main = $('#main');
 
@@ -60,7 +61,7 @@ const ranges = () => ({small:'1–' + fmtN(OQ.medium - 1), medium:fmtN(OQ.medium
 const photoUrl = p => p && sb ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';
 
 /* ---------- state ---------- */
-const S = {info:null, session:null, me:null, items:[], tab:'shop', q:'', cat:'all', orders:null};
+const S = {info:null, session:null, me:null, items:[], tab:'shop', q:'', cat:'all', orders:null, item:null, itemOpened:false};
 const cartKey = () => 'portal_cart_' + KEY + '_' + (S.session ? S.session.user.id : '');
 let cart = [];   // [{id, size, qty}]
 function loadCart(){ try { const c = JSON.parse(localStorage.getItem(cartKey()) || '[]'); cart = Array.isArray(c) ? c.filter(l => l && l.id && int(l.qty) > 0) : []; } catch(e){ cart = []; } }
@@ -113,6 +114,53 @@ function kindField(label, current){
   return {node:h('label', {class:'f'}, h('span', {}, label), sel), sel, missing:() => !sel.value, value:() => sel.value === 'none' ? '' : sel.value};
 }
 
+/* ---------- one item from its own link ---------- */
+// Someone who taps an item's link sees it, picks a size and quantity, and signs up (or in) to order it. What they
+// picked is kept until it has been sent, so it survives the confirmation email opening a new tab.
+const wantKey = 'portal_want_' + KEY;
+function wanted(){ try { const w = JSON.parse(localStorage.getItem(wantKey) || 'null'); return w && w.id && S.item && w.id === S.item.id ? w : null; } catch(e){ return null; } }
+function setWanted(w){ try { if (w) localStorage.setItem(wantKey, JSON.stringify(w)); else localStorage.removeItem(wantKey); } catch(e){} }
+const itemPrice = it => it.price != null ? money(it.price) + ' each' : 'Price on request';
+const sizeName = (it, z) => z === 'Unsized' ? 'Unsized' : (SIZE_SHORT[it.sizeType] ? SIZE_SHORT[it.sizeType] + ' ' : '') + 'size ' + z;
+function wantedNote(){
+  const w = wanted(); if (!w) return null;
+  return h('div', {class:'wanted', role:'note'}, S.item.photo ? h('img', {src:photoUrl(S.item.photo), alt:''}) : null,
+    h('div', {}, h('b', {}, fmtN(w.qty) + ' × ' + S.item.name), h('span', {}, [w.size ? sizeName(S.item, w.size) : '', itemPrice(S.item)].filter(Boolean).join(' · '))));
+}
+function itemScreen(problem){
+  $('#tabs').hidden = true; $('#cartbar').hidden = true;
+  const it = S.item, w = wanted() || {}, sizes = it.sizes ? it.sizes.slice().sort(sizeCmp) : null;
+  let size = sizes ? (sizes.includes(w.size) ? w.size : sizes.length === 1 ? sizes[0] : '') : '';
+  const msg = h('p', {class:'msg' + (problem ? ' bad' : ''), role:'status'}, problem || '');
+  const qty = h('input', {type:'number', min:'1', step:'1', inputmode:'numeric', value:String(w.qty || 1)});
+  const grid = h('div', {class:'szgrid', role:'group', 'aria-label':'Size'});
+  const drawSizes = () => grid.replaceChildren(...sizes.map(z => h('button', {class:'szb' + (z === size ? ' on' : ''), type:'button', 'aria-pressed':String(z === size), onclick:() => { size = z; drawSizes(); }}, h('b', {}, z))));
+  if (sizes) drawSizes();
+  const go = h('button', {class:'btn primary', type:'button', style:'width:100%'}, 'Order this item');
+  go.addEventListener('click', async () => {
+    const q = int(qty.value); msg.className = 'msg bad';
+    if (sizes && !size){ msg.textContent = 'Pick a size.'; return; }
+    if (q < 1){ msg.textContent = 'Enter how many you want.'; qty.focus(); return; }
+    msg.textContent = ''; setWanted({id:it.id, size, qty:q});
+    if (!S.session){ authScreen('signup'); return; }
+    go.disabled = true; await afterSignIn();
+  });
+  screen(h('div', {class:'card auth itemone'},
+    it.photo ? h('div', {class:'ph'}, h('img', {src:photoUrl(it.photo), alt:it.name, onerror:e => e.target.parentNode.remove()})) : null,
+    h('h1', {}, it.name), h('p', {class:'price'}, itemPrice(it)),
+    !it.inStock || (sizes && !sizes.length) ? h('p', {class:'msg bad'}, 'This item is sold out right now.') : [
+      sizes ? h('div', {style:'margin:0 0 14px'}, h('span', {class:'lbl'}, (SIZE_SHORT[it.sizeType] ? SIZE_SHORT[it.sizeType] + ' size' : 'Size')), grid) : null,
+      h('label', {class:'f'}, h('span', {}, 'How many'), qty), go, msg],
+    S.session ? null : h('button', {class:'linkbtn', type:'button', onclick:() => authScreen('signin')}, 'Already have an account? Sign in')));
+}
+// Sends what they picked, for someone still waiting for approval. True once it is in.
+async function sendWanted(){
+  const w = wanted(); if (!w) return true;
+  const {error} = await sb.rpc('portal_request_item', {key:KEY, item:w.id, size:w.size || '', qty:int(w.qty)});
+  if (error){ itemScreen(errText(error)); return false; }
+  setWanted(null); S.itemOpened = true; return true;
+}
+
 function authScreen(mode){
   $('#tabs').hidden = true; $('#signout').hidden = true; $('#cartbar').hidden = true;
   mode = mode || 'signup';
@@ -123,7 +171,7 @@ function authScreen(mode){
   const shop = h('input', {type:'text', autocomplete:'organization', placeholder:'Shop or business name'});
   const phone = h('input', {type:'tel', autocomplete:'tel', placeholder:'Phone number'});
   const addr = addrFields(), kind = kindField('What kind of business are you?');
-  const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, mode === 'signup' ? 'Create account' : 'Sign in');
+  const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, mode === 'signup' ? (wanted() ? 'Create account and order' : 'Create account') : 'Sign in');
   const form = h('form', {novalidate:true},
     mode === 'signup' ? [h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Shop or business'), shop), kind.node, h('label', {class:'f'}, h('span', {}, 'Phone'), phone), addr.node] : null,
     h('label', {class:'f'}, h('span', {}, 'Email'), email),
@@ -144,8 +192,8 @@ function authScreen(mode){
       if (mode === 'signup'){
         const {data, error} = await sb.auth.signUp({email:em, password:pass.value, options:{emailRedirectTo:location.href}});
         if (error) throw error;
-        try { sessionStorage.setItem('portal_join_' + KEY, JSON.stringify({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value(), kind:kind.value()})); } catch(e){}
-        if (!data.session){ msg.className = 'msg ok'; msg.textContent = 'Check your email to confirm your address. Then come back to this page in about an hour (at most 24 hours) and sign in to see our stock once we have approved you.'; go.disabled = false; return; }
+        try { (wanted() ? localStorage : sessionStorage).setItem('portal_join_' + KEY, JSON.stringify({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value(), kind:kind.value()})); } catch(e){}
+        if (!data.session){ msg.className = 'msg ok'; msg.textContent = wanted() ? 'Check your email and tap the link in it. That confirms your address and sends your order.' : 'Check your email to confirm your address. Then come back to this page in about an hour (at most 24 hours) and sign in to see our stock once we have approved you.'; go.disabled = false; return; }
         S.session = data.session; await afterSignIn();
       } else {
         const {data, error} = await sb.auth.signInWithPassword({email:em, password:pass.value});
@@ -158,9 +206,10 @@ function authScreen(mode){
     h('button', {type:'button', role:'tab', 'aria-selected':String(mode === 'signup'), onclick:() => authScreen('signup')}, 'New customer'),
     h('button', {type:'button', role:'tab', 'aria-selected':String(mode === 'signin'), onclick:() => authScreen('signin')}, 'Sign in'));
   screen(h('div', {class:'card auth'},
-    mode === 'signup' ? checkBack() : null,
-    h('h1', {}, mode === 'signup' ? 'Wholesale account' : 'Welcome back'),
-    h('p', {}, mode === 'signup' ? 'Create an account to see our stock and wholesale prices.' : 'Sign in to see stock and place orders.'),
+    wantedNote() || (mode === 'signup' ? checkBack() : null),
+    S.item ? h('button', {class:'linkbtn', type:'button', style:'margin:0 0 10px', onclick:() => itemScreen()}, 'Back to the item') : null,
+    h('h1', {}, mode === 'signup' ? (wanted() ? 'Create your account to order' : 'Wholesale account') : 'Welcome back'),
+    h('p', {}, mode === 'signup' && wanted() ? 'We look over every new account, then confirm your order. You only sign up once.' : mode === 'signup' ? 'Create an account to see our stock and wholesale prices.' : 'Sign in to see stock and place orders.'),
     seg, form,
     S.info && S.info.welcome ? h('div', {class:'welcome'}, S.info.welcome) : null));
 }
@@ -210,17 +259,24 @@ function joinScreen(){
     try { await join({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value(), kind:kind.value()}); await afterSignIn(); }
     catch(err){ msg.className = 'msg bad'; msg.textContent = errText(err); go.disabled = false; }
   });
-  screen(h('div', {class:'card auth'}, checkBack(), h('h1', {}, 'Ask for a wholesale account'), h('p', {}, 'Signed in as ' + em + '. Tell us who you are and we will approve your account.'), form));
+  screen(h('div', {class:'card auth'}, wantedNote() || checkBack(), h('h1', {}, 'Ask for a wholesale account'), h('p', {}, 'Signed in as ' + em + '. Tell us who you are and we will approve your account.'), form));
 }
 async function join(d){
   const {error} = await sb.rpc('portal_join', {key:KEY, name:d.name, shop:d.shop || '', phone:d.phone || '', address:d.address || '', kind:d.kind || ''});
   if (error) throw error;
-  try { sessionStorage.removeItem('portal_join_' + KEY); } catch(e){}
+  try { sessionStorage.removeItem('portal_join_' + KEY); localStorage.removeItem('portal_join_' + KEY); } catch(e){}
 }
-function pendingScreen(){
+async function pendingScreen(){
+  // Orders sent from an item's link while waiting (none before that database update).
+  const {data} = await sb.rpc('portal_my_requests', {key:KEY}), sent = data || [], waiting = sent.some(o => o.status === 'new');
   $('#tabs').hidden = true; $('#cartbar').hidden = true; $('#signout').hidden = false;
   screen(h('div', {class:'card auth'}, h('h1', {}, 'Thanks, ' + (S.me.name || 'there') + '!'),
-    h('p', {}, 'Your account is waiting for approval. Once it is approved, this page will show our stock and wholesale prices.'),
+    waiting ? h('p', {}, 'We have your order. We look over new accounts by hand, then confirm it. Your account is waiting for approval.')
+      : h('p', {}, 'Your account is waiting for approval. Once it is approved, this page will show our stock and wholesale prices.'),
+    sent.map(o => h('div', {class:'order', style:'margin:0 0 12px'},
+      h('div', {class:'hd'}, h('b', {}, 'Your order'), h('span', {class:'badge ' + (STATUS[o.status] || ['', 'b-cancelled'])[1]}, (STATUS[o.status] || [o.status])[0])),
+      h('ul', {}, (o.lines || []).map(l => h('li', {}, fmtN(l.qty) + ' × ' + l.name + (l.size ? ' (size ' + l.size + ')' : '') + ' · ' + (l.on_request ? 'price on request' : money(l.price) + ' each')))),
+      o.reply ? h('p', {style:'margin:8px 0 0'}, h('b', {}, 'From us: '), o.reply) : null)),
     h('div', {class:'checkback', role:'note'}, h('b', {}, 'Come back in about an hour'),
       h('span', {}, 'Approval can take up to 24 hours. Bookmark this page, then come back and sign in with the same email and password to see our stock.')),
     h('button', {class:'btn', type:'button', onclick:() => afterSignIn()}, 'Check again')));
@@ -420,17 +476,30 @@ async function afterSignIn(){
   if (error){ closed(errText(error)); return; }
   S.me = data && data[0] || null;
   if (!S.me){
-    let pend = null; try { pend = JSON.parse(sessionStorage.getItem('portal_join_' + KEY) || 'null'); } catch(e){}
+    let pend = null; try { pend = JSON.parse(sessionStorage.getItem('portal_join_' + KEY) || localStorage.getItem('portal_join_' + KEY) || 'null'); } catch(e){}
     if (pend && pend.name){
       try { await join(pend); ({data} = await sb.rpc('portal_me', {key:KEY})); S.me = data && data[0] || null; } catch(e){}
     }
   }
   if (!S.me){ joinScreen(); return; }
-  if (S.me.status !== 'approved'){ pendingScreen(); return; }
+  if (S.me.status !== 'approved'){
+    if (S.item && !S.itemOpened && !wanted()){ S.itemOpened = true; itemScreen(); return; }
+    if (await sendWanted()) await pendingScreen();
+    return;
+  }
   loadCart();
   try { await loadCatalog(); } catch(e){ closed(errText(e)); return; }
   $('#tabs').hidden = false;
   setTab(S.tab);
+  if (ITEM && !S.itemOpened) openLinked();
+}
+// An approved customer who came from an item's link: what they picked goes in the cart, else the item opens on its own.
+function openLinked(){
+  S.itemOpened = true;
+  const it = itemOf(ITEM), w = wanted(); setWanted(null);
+  if (!it){ toast('That item is not in stock right now.'); return; }
+  if (w && setLine(it.id, w.size || '', Math.max(w.qty, lineQty(it.id, w.size)))){ drawShop(); openCart(); return; }
+  openSheet('Order this item', h('div', {}, itemCard(it), h('button', {class:'btn', type:'button', style:'width:100%;margin-top:10px', onclick:() => { if (cart.length) openCart(); else toast('Add it to your cart first.'); }}, 'Review order')));
 }
 async function start(){
   if (!sb){ closed('This page is not set up yet.'); return; }
@@ -444,11 +513,12 @@ async function start(){
   document.title = S.info.company_name + ' · Wholesale orders';
   $('#cname').textContent = S.info.company_name;
   if (S.info.logo){ $('#logo').src = S.info.logo; $('#logo').hidden = false; }
+  if (ITEM){ const r = await sb.rpc('portal_item', {key:KEY, item:ITEM}); S.item = r.data || null; }
   let recovering = /type=recovery/.test(location.hash);
   sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY'){ recovering = true; newPasswordScreen(); } });
   if (recovering) return;
   const {data:{session}} = await sb.auth.getSession();
-  if (session) afterSignIn(); else authScreen('signup');
+  if (session) afterSignIn(); else if (S.item) itemScreen(); else authScreen('signup');
 }
 start();
 })();

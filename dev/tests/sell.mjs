@@ -47,10 +47,17 @@ try {
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your phone number.').waitFor({timeout:5000}); check(true, 'sign-up asks for a phone number');
   await C.getByLabel('Phone').fill('(908) 555-0199');
+  await C.getByRole('button', {name:'Create account'}).click();
+  await C.getByText('Pick the one that fits you.').waitFor({timeout:5000}); check(true, 'sign-up asks which kind of business they are');
+  await C.getByLabel('Which one are you?').selectOption({label:'Retail store'});
   await C.getByLabel(/How you want to be paid/).fill('Zelle 908-555-0199');
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByRole('heading', {name:'What do you have?'}).waitFor({timeout:10000});
   check((await C.locator('.who').textContent()).includes('Riley Chen'), 'the seller is signed up and sees the Sell tab');
+
+  await C.getByRole('button', {name:'Your details'}).click();
+  check(await C.locator('.sheet').getByLabel('Which one are you?').inputValue() === 'retail', 'the seller sees their business type in their details');
+  await C.locator('.sheet .x').click();
 
   // Two items and a photo.
   const it1 = C.locator('.sitem').nth(0);

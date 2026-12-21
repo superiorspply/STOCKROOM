@@ -48,7 +48,7 @@ try {
 
   // A seller sends an offer.
   await asSeller(P, async (sb, key) => {
-    let r = await sb.rpc('sell_join', {key, name:'Riley Chen', phone:'(908) 555-0199', payout:'Zelle 908-555-0199'}); if (r.error) throw r.error;
+    let r = await sb.rpc('sell_join', {key, name:'Riley Chen', phone:'(908) 555-0199', payout:'Zelle 908-555-0199', kind:'streamer'}); if (r.error) throw r.error;
     r = await sb.rpc('sell_submit', {key, lines:[
       {name:'Jordan 1 High Chicago', sku:'DZ5485-612', category:'sneakers', size:'10', condition:'new', qty:2, price:150},
       {name:'Squishy Cat 12"', category:'squishy', condition:'new_no_box', qty:6, price:12.5}], photos:[], note:'Can drop off Saturday.'});
@@ -76,11 +76,13 @@ try {
   await P.getByRole('tab', {name:/^Sell to us/}).waitFor({timeout:10000});
   const row = P.locator('.billrow', {hasText:'Riley Chen'}).first();
   check((await row.textContent()).includes('$375.00') && (await row.textContent()).includes('New'), 'the offer is listed as new with the asking total');
+  check(await row.locator('.tbadge').textContent() === 'Live streamer' && await P.locator('.tbadge', {hasText:'Live streamer'}).count() === 2, 'the offer and the seller list show the type the seller picked');
 
   // Counter: $120 for the shoes, keep their price on the squishies.
   await row.click();
   await P.getByRole('dialog').getByText('Their note').waitFor({timeout:5000});
   const sheet = P.getByRole('dialog');
+  check(await sheet.locator('.tbadge').textContent() === 'Live streamer', 'the offer sheet shows the seller\'s type');
   check((await sheet.textContent()).includes('Zelle 908-555-0199'), 'the offer shows how the seller gets paid');
   await sheet.getByRole('button', {name:'Counter with your prices'}).click();
   await sheet.getByText('Those are their prices.').waitFor({timeout:3000});

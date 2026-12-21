@@ -1329,6 +1329,31 @@ function openShareCards(items){
   const tier = h('select',{}, h('option',{value:'none'},'No price'), priced.map(([k,l])=>h('option',{value:k}, many ? l+' price' : cardMoney(tierPrices(items[0])[k])+' ('+l+')'))); tier.value = priced.some(([k])=>k===o.tier) ? o.tier : 'none';   // an item with no price doesn't change the saved choice
   const sizeCb = h('input',{type:'checkbox'}); sizeCb.checked = o.sizes;
   const cta = h('input',{type:'text',maxlength:'28',value:o.cta,placeholder:'e.g. DM to order'});
+  // Order links open the item in the order portal, ready to order. Making one lets anyone with the link see the item
+  // (name, photo, sizes and the price picked here), so it is written on the item only when a link is copied.
+  const linkBox = h('div',{class:'carrybox',style:'margin:0 0 14px'});
+  const linkOf = i => state.portal.settings.url+'&item='+encodeURIComponent(i.id), live = i => state.items.find(x=>x.id===i.id) || i;
+  const drawLink = () => {
+    if (!state.isAdmin){ linkBox.hidden = true; return; }
+    const st = state.portal && state.portal.settings;
+    if (!state.portal){ linkBox.replaceChildren(h('span',{class:'hint'}, 'Loading the order link…')); return; }
+    if (!st || !st.enabled){ linkBox.replaceChildren(h('b',{}, 'Order link'), h('div',{class:'hint',style:'margin:4px 0 0'}, 'Turn on the order portal (Order portal tab) to get a link that takes people straight to '+(many ? 'these items' : 'this item')+'.')); return; }
+    const on = items.map(live).filter(i=>i.orderLink);
+    const copy = h('button',{class:'btn',type:'button',onclick:async()=>{
+      // Copied first, straight from the tap: phones refuse once anything else has been waited for.
+      const text = many ? items.map(i=>i.name+'\n'+linkOf(i)).join('\n\n') : linkOf(items[0]); let copied = true;
+      try { await navigator.clipboard.writeText(text); } catch(e){ copied = false; }
+      copy.disabled = true;
+      const ok = await write(async()=>{ for (const i of items){ const price = o.tier!=='none' && tierPrices(live(i))[o.tier]>0 ? o.tier : 'none'; await state.db.doc('items/'+i.id).update({orderLink:{price}, updatedAt:nowIso()}); const l = live(i); l.orderLink = {price}; } });
+      drawLink(); if (!ok) return;
+      if (copied) toast(many ? 'Order links copied' : 'Order link copied'); else linkBox.append(h('p',{class:'hint',style:'margin:8px 0 0;overflow-wrap:anywhere;white-space:pre-wrap'}, text));
+    }}, many ? 'Copy order links' : 'Copy order link');
+    const off = on.length ? h('button',{class:'btn',type:'button',onclick:async()=>{ off.disabled = true;
+      if (await write(async()=>{ for (const i of on){ await state.db.doc('items/'+i.id).update({orderLink:null, updatedAt:nowIso()}); live(i).orderLink = null; } })) toast(many ? 'Order links turned off' : 'Order link turned off'); drawLink(); }}, 'Turn off') : null;
+    linkBox.replaceChildren(h('b',{}, many ? 'Order links' : 'Order link'),
+      h('div',{class:'hint',style:'margin:4px 0 10px'}, 'Takes people straight to '+(many ? 'each item' : 'this item')+' to order. New people sign up on the way, and their order waits for you to approve them. Instagram only makes links tappable in a Story link sticker, your bio or a message, not in a caption.'),
+      h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'}, copy, off));
+  };
   const drawShapes = () => shapes.replaceChildren(...Object.entries(CARD_SHAPES).map(([k,s])=>h('button',{class:'chip',type:'button','aria-pressed':String(o.shape===k),onclick:()=>{ o.shape = k; drawShapes(); redraw(); }}, s.label)));
   async function redraw(){
     // The files are made ahead of the tap: phones only open the share sheet straight from one.
@@ -1358,10 +1383,11 @@ function openShareCards(items){
     try { for (const f of files){ await state.dl.save({filename:f.name, data:f}); if (many) await new Promise(r=>setTimeout(r, 300)); } } catch(e){ if (!e || e.code!=='declined') toast('Could not save the picture.'); }
     saveBtn.disabled = false;
   });
-  drawShapes();
+  drawShapes(); drawLink(); if (state.isAdmin && !state.portal) loadPortal(true).then(drawLink);
   openSheet(many ? 'Share product cards' : 'Share product card', h('div',{}, shapes, stage, note,
     h('div',{class:'grid2'}, field('Price on the card', tier), field('Button text', cta)),
     sized ? h('label',{class:'check'}, sizeCb, 'Show sizes in stock') : null,
+    linkBox,
     h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, shareBtn, saveBtn))), {noFocus:true});
   onSheetClose = ()=>{ turn++; clearTimeout(timer); urls.forEach(u=>URL.revokeObjectURL(u)); };
   redraw();
@@ -3094,7 +3120,7 @@ function portalSettingsCard(st){
   return box;
 }
 
-function openPortalAccount(userId){
+function openPortalAccount(userId, after){
   const a = (state.portal && state.portal.accounts || []).find(x=>x.user_id===userId); if (!a) return;
   const err = h('p',{class:'err'});
   const linked = a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
@@ -3127,7 +3153,7 @@ function openPortalAccount(userId){
         }
       }
     }
-    try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); }
+    try { await (await portalRuntime()).setAccount(a.user_id, status, cid); closeSheet(); toast(status==='approved' ? 'Approved. They can order now.' : status==='blocked' ? 'Blocked' : 'Saved'); await loadPortal(); if (after && status==='approved') after(); }
     catch(e){ err.textContent = e.message; }
   };
   const line = portalLine;
@@ -3189,7 +3215,10 @@ function openPortalOrder(id){
     o.status==='invoiced' && o.invoice_no ? h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); openInvoice(o.invoice_no); }}, 'Open invoice '+o.invoice_no) : null,
     o.status==='new' ? h('details',{}, h('summary',{style:'cursor:pointer;color:var(--muted);font-size:14px'}, 'Decline this order'), h('div',{style:'display:grid;gap:8px;margin-top:8px'}, reply, h('div',{}, h('button',{class:'btn',type:'button',onclick:()=>setStatus('declined')}, 'Decline order')))) : null,
     err,
-    o.status==='new' ? h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:loadIntoCart}, 'Make invoice') : null,
+    // Ordered from an item's link by someone new: approve them first, so the invoice goes to the right customer.
+    o.status==='new' && a && a.status==='pending' ? [h('span',{class:'hint'}, 'They signed up from an item link and are not approved yet. Approve them, then make the invoice.'),
+      h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:()=>openPortalAccount(a.user_id, ()=>openPortalOrder(o.id))}, 'Approve customer')]
+      : o.status==='new' ? h('button',{class:'btn primary',type:'button',style:'width:100%',onclick:loadIntoCart}, 'Make invoice') : null,
     o.status==='declined' ? h('button',{class:'btn',type:'button',onclick:()=>setStatus('new')}, 'Move back to new') : null));
 }
 // After the cart makes an invoice for a portal order, mark the order invoiced so the customer sees it.

@@ -49,7 +49,7 @@ try {
   await open('GREEN (GRINCH)');
   if (SHOTS) await P.screenshot({path:SHOTS + '/sheet-phone.png'});
   let t = await drawn();
-  check(['STOCKROOM', 'IN STOCK', 'SQUISHY', '$12', 'DM to order', 'Superiorspply', 'stockroominc.com'].every(x => t.includes(x)), 'the card carries the Stockroom branding, price and company (' + t + ')');
+  check(['Stockroom', 'In stock', 'Squishy', '$12.00', 'Send us a message', 'Superiorspply', 'stockroominc.com'].every(x => t.includes(x)), 'the card carries the Stockroom branding, price and company (' + t + ')');
   check(!/4\.77|SECRETBIN|secret note|4,?321/.test(t), 'cost, bin, notes and stock count stay off the card');
   check(await P.getByRole('button', {name:'Share card'}).isHidden(), 'no Share button where the browser cannot share pictures');
   let s = await save('card-squishy');
@@ -57,22 +57,22 @@ try {
   await redraw(() => P.getByRole('button', {name:'Story'}).click());
   s = await save('card-story'); check(String(jpegSize(s.f)) === '1080,1920', 'a story is 1080 × 1920');
   await redraw(() => P.getByLabel('Price on the card').selectOption('none'));
-  t = await drawn(); check(!t.includes('$'), 'No price takes the price off');
-  await redraw(() => P.getByLabel('Button text').fill('Link in bio'));
-  t = await drawn(); check(t.includes('Link in bio') && !t.includes('DM to order'), 'the button text can be changed');
+  t = await drawn(); check(t.includes('On request') && !t.includes('$'), 'On request takes the price off');
+  await redraw(() => P.getByLabel('How to order').fill('Link in bio'));
+  t = await drawn(); check(t.includes('Link in bio') && !t.includes('Send us a message'), 'the order line can be changed');
   await redraw(() => P.getByLabel('Price on the card').selectOption('large')); t = await drawn(); check(t.includes('$8'), 'the large order price can be shown instead');
   await P.keyboard.press('Escape');
   await open('GREEN (GRINCH)');
-  check(await P.getByLabel('Button text').inputValue() === 'Link in bio' && await P.getByRole('button', {name:'Story'}).getAttribute('aria-pressed') === 'true', 'the choices are remembered');
-  await redraw(async () => { await P.getByRole('button', {name:'Post'}).click(); await P.getByLabel('Price on the card').selectOption('small'); await P.getByLabel('Button text').fill('DM to order'); });
+  check(await P.getByLabel('How to order').inputValue() === 'Link in bio' && await P.getByRole('button', {name:'Story'}).getAttribute('aria-pressed') === 'true', 'the choices are remembered');
+  await redraw(async () => { await P.getByRole('button', {name:'Post'}).click(); await P.getByLabel('Price on the card').selectOption('small'); await P.getByLabel('How to order').fill('Send us a message'); });
   await P.keyboard.press('Escape');
 
   await open('Jordan 1'); t = await drawn();
-  check(t.includes("MEN'S SIZES") && t.includes('10.5') && !t.includes('$'), 'shoes show their sizes, and no price when none is set');
+  check(t.includes("Men's sizes") && t.includes('On request') && t.includes('10.5') && !t.includes('$'), 'shoes show their sizes, and no price when none is set');
   await save('card-shoe');
   await redraw(() => P.getByLabel('Show sizes in stock').uncheck()); check(!(await drawn()).includes('10.5'), 'sizes can be left off');
   await redraw(() => P.getByLabel('Show sizes in stock').check()); await P.keyboard.press('Escape');
-  await open('Crunchy Bun'); check((await drawn()).includes('SOLD OUT') && (await drawn()).includes('$6.25'), 'a sold out item says so'); await save('card-soldout'); await P.keyboard.press('Escape');
+  await open('Crunchy Bun'); check((await drawn()).includes('Sold out') && (await drawn()).includes('$6.25'), 'a sold out item says so'); await save('card-soldout'); await P.keyboard.press('Escape');
   await open('Supercali'); check(/no photo/.test(await P.locator('.sheet').textContent()), 'an item with no photo still gets a card, and says so'); await save('card-nophoto'); await P.keyboard.press('Escape');
 
   // Phone share sheet, with several items from the price list.

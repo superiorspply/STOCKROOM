@@ -1184,16 +1184,15 @@ async function makePdf(rows, k, cs, withPhotos, title){
 }
 
 /* ---------- product cards (share to Instagram) ---------- */
-// A finished picture of an item with Stockroom's branding: a ticket with the photo on top and the name, sizes, price
-// and a call to action under it. Drawn on a canvas at Instagram's sizes; costs, stock counts and bins never go on it.
+// A finished picture of an item with Stockroom's branding, laid out like a catalogue page: the photo, then the name,
+// sizes, price and how to order. Drawn on a canvas at Instagram's sizes; costs, stock counts and bins never go on it.
 const CARD_SHAPES = {post:{label:'Post', w:1080, h:1350, top:60, bottom:56}, story:{label:'Story', w:1080, h:1920, top:260, bottom:330}};
 const CARD_MAX = 20;   // the most pictures Instagram takes in one post
-const CARD_FN = '"Russo One","Helvetica Neue",sans-serif', CARD_FT = 'Geist,"Helvetica Neue",Arial,sans-serif';
-const cardMoney = n => money(n).replace(/\.00$/, '');
+const CARD_FT = 'Geist,"Helvetica Neue",Arial,sans-serif';
 const cardPrefsKey = () => 'stockroom_cards_'+((window.STOCKROOM && STOCKROOM.company && STOCKROOM.company.id) || '');
 function cardPrefs(){
   let p = null; try { p = JSON.parse(localStorage.getItem(cardPrefsKey()) || 'null'); } catch(e){}
-  return Object.assign({shape:'post', tier:'small', sizes:true, cta:'DM to order'}, p || {});
+  return Object.assign({shape:'post', tier:'small', sizes:true, cta:'Send us a message'}, p || {});
 }
 function saveCardPrefs(p){ try { localStorage.setItem(cardPrefsKey(), JSON.stringify(p)); } catch(e){} }
 function cardImage(src){
@@ -1202,7 +1201,7 @@ function cardImage(src){
 // The canvas can only use fonts that have loaded; carry on with the fallbacks if they don't.
 function cardFonts(){
   if (!document.fonts || !document.fonts.load) return Promise.resolve();
-  return Promise.race([Promise.all(['400 40px "Russo One"','500 40px Geist','700 40px Geist'].map(f=>document.fonts.load(f))), new Promise(r=>setTimeout(r, 4000))]).catch(()=>{});
+  return Promise.race([Promise.all(['500 40px Geist','600 40px Geist'].map(f=>document.fonts.load(f))), new Promise(r=>setTimeout(r, 4000))]).catch(()=>{});
 }
 // The photo's background colour when its edges are one plain colour (a product shot), else null.
 function plainEdge(im){
@@ -1224,8 +1223,6 @@ function drawBox(g, x, y, size){
   g.restore();
 }
 function roundPath(g, x, y, w, h2, r){ g.beginPath(); g.moveTo(x+r, y); g.arcTo(x+w, y, x+w, y+h2, r); g.arcTo(x+w, y+h2, x, y+h2, r); g.arcTo(x, y+h2, x, y, r); g.arcTo(x, y, x+w, y, r); g.closePath(); }
-// Slanted Russo One, as in the app. Skewed by hand so every browser slants it the same.
-function slantText(g, t, x, y, px, col){ g.save(); g.translate(x, y); g.transform(1, 0, -0.19, 1, 0, 0); g.font = '400 '+px+'px '+CARD_FN; g.fillStyle = col; g.fillText(t, 0, 0); const w = g.measureText(t).width; g.restore(); return w; }
 function cardClip(g, t, maxW){ if (g.measureText(t).width <= maxW) return t; const a = Array.from(t); while (a.length && g.measureText(a.join('').trimEnd()+'…').width > maxW) a.pop(); return a.join('').trimEnd()+'…'; }
 function cardLines(g, text, maxW){
   const out = []; let cur = '';
@@ -1233,8 +1230,8 @@ function cardLines(g, text, maxW){
   if (cur) out.push(cur); return out;
 }
 function cardName(g, text, maxW){
-  for (let px=64; px>=42; px-=2){ g.font = '700 '+px+'px '+CARD_FT; const l = cardLines(g, text, maxW); if (l.length<=2 && l.every(t=>g.measureText(t).width<=maxW)) return {px, lines:l}; }
-  g.font = '700 42px '+CARD_FT; const l = cardLines(g, text, maxW);
+  for (let px=58; px>=42; px-=2){ g.font = '600 '+px+'px '+CARD_FT; const l = cardLines(g, text, maxW); if (l.length<=2 && l.every(t=>g.measureText(t).width<=maxW)) return {px, lines:l}; }
+  g.font = '600 42px '+CARD_FT; const l = cardLines(g, text, maxW);
   if (l.length>3) l.splice(2, l.length, l.slice(2).join(' '));
   return {px:42, lines:l.map(t=>cardClip(g, t, maxW))};
 }
@@ -1242,8 +1239,8 @@ function cardPrice(it, o){ return o.tier==='none' ? 0 : num(tierPrices(it)[o.tie
 const cardSizes = it => isSized(it) && it.qty>0 ? sizeEntries(it).filter(([k,v])=>v>0 && k!=='Unsized').map(([k])=>k) : [];
 // Where each size chip goes: at most two rows, then "+3".
 function cardChips(g, sizes, maxW){
-  const H = 54, gap = 10, w = t => Math.max(64, Math.ceil(g.measureText(t).width) + 36), out = [];
-  g.font = '600 28px '+CARD_FT;
+  const H = 50, gap = 10, w = t => Math.max(62, Math.ceil(g.measureText(t).width) + 32), out = [];
+  g.font = '500 26px '+CARD_FT;
   let x = 0, row = 0;
   for (let i=0; i<sizes.length; i++){
     const cw = w(sizes[i]);
@@ -1255,68 +1252,56 @@ function cardChips(g, sizes, maxW){
   return {list:out, h:out.length ? (row+1)*H + row*gap : 0};
 }
 async function drawCard(cv, it, o){
-  const S = CARD_SHAPES[o.shape] || CARD_SHAPES.post, W = S.w, H = S.h, M = 60, IN = 44, LIME = '#c9f27a', INK = '#0a0b08', BODY = '#15181a';
+  const S = CARD_SHAPES[o.shape] || CARD_SHAPES.post, W = S.w, H = S.h, M = 72, CW = W-2*M, LIME = '#c9f27a', SOFT = '#9a9fa3', RULE = 'rgba(255,255,255,.16)';
   const [im, logo] = await Promise.all([cardImage(it.photoId ? photoSrc(it.photoId) : ''), cardImage(LOGO), cardFonts()]);
   cv.width = W; cv.height = H; const g = cv.getContext('2d'); g.textBaseline = 'alphabetic'; g.imageSmoothingQuality = 'high';
+  const text = (t, x, y, weight, px, col, right) => { g.font = weight+' '+px+'px '+CARD_FT; g.fillStyle = col; g.textAlign = right ? 'right' : 'left'; g.fillText(t, x, y); const w = g.measureText(t).width; g.textAlign = 'left'; return w; };
+  const rule = y => { g.fillStyle = RULE; g.fillRect(M, y, CW, 2); };
+  g.fillStyle = '#0c0d0e'; g.fillRect(0, 0, W, H);
 
-  // Backdrop: near-black, a lime glow and slanted speed lines.
-  g.fillStyle = '#08090a'; g.fillRect(0, 0, W, H);
-  for (const [x, y, r, a] of [[W*0.95, H*0.04, W*0.85, 0.26], [0, H, W*0.8, 0.14]]){ const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(201,242,122,'+a+')'); gr.addColorStop(1, 'rgba(201,242,122,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H); }
-  g.strokeStyle = 'rgba(255,255,255,.035)'; g.lineWidth = 2; g.beginPath(); for (let x=-H; x<W+H; x+=54){ g.moveTo(x, H); g.lineTo(x + H*0.35, 0); } g.stroke();
-
-  // Header: the Stockroom logo, and whether it's in stock.
-  drawBox(g, M, S.top, 84); slantText(g, 'STOCKROOM', M+106, S.top+63, 58, '#fff');
-  const tag = it.qty>0 ? 'IN STOCK' : 'SOLD OUT'; g.font = '700 26px '+CARD_FT; const tw = g.measureText(tag).width + 48;
-  roundPath(g, W-M-tw, S.top+16, tw, 54, 27); if (it.qty>0){ g.fillStyle = LIME; g.fill(); } else { g.strokeStyle = '#8b9094'; g.lineWidth = 2; g.stroke(); }
-  g.fillStyle = it.qty>0 ? INK : '#c4c8cb'; g.fillText(tag, W-M-tw+24, S.top+52);
+  // Header: Stockroom's logo, and whether the item is in stock.
+  drawBox(g, M, S.top, 60); text('Stockroom', M+78, S.top+45, '600', 44, '#fff');
+  const tw = text(it.qty>0 ? 'In stock' : 'Sold out', W-M, S.top+41, '500', 28, '#e4e6e7', true);
+  g.fillStyle = it.qty>0 ? LIME : '#6b7074'; g.beginPath(); g.arc(W-M-tw-20, S.top+31, 7, 0, Math.PI*2); g.fill();
 
   // Measure the details, so the photo gets all the room that is left.
-  const cx = M+IN, cw = W-2*M-2*IN, nm = cardName(g, it.name || 'Item', cw), lh = Math.round(nm.px*1.14);
-  const sz = o.sizes ? cardSizes(it) : [], chips = cardChips(g, sz, cw), price = cardPrice(it, o), cta = String(o.cta||'').trim();
-  const kick = catLabel(it.category).toUpperCase() + (sz.length && !isApparel(it) ? '  ·  ' + (SIZE_SHORT[it.sizeType]||"Men's").toUpperCase() + ' SIZES' : '');
-  const detH = 44 + 26 + 18 + nm.lines.length*lh + (chips.h ? 22 + chips.h : 0) + (price>0 || cta ? 30 + 92 : 0) + 42;
-  const ty = S.top+116, tb = H-S.bottom-84, py = tb-detH, ph = py-ty, TW = W-2*M;   // ticket top and bottom, and the tear line
+  const nm = cardName(g, it.name || 'Item', CW), lh = Math.round(nm.px*1.18), sz = o.sizes ? cardSizes(it) : [], chips = cardChips(g, sz, CW), price = cardPrice(it, o), cta = String(o.cta||'').trim();
+  const kick = catLabel(it.category) + (sz.length && !isApparel(it) ? '  |  ' + (SIZE_SHORT[it.sizeType]||"Men's") + ' sizes' : '');
+  const detH = 40 + 26 + 16 + nm.lines.length*lh + (chips.h ? 20 + chips.h : 0) + 34 + 2 + 32 + 26 + 66 + 34;
+  const ty = S.top+96, tb = H-S.bottom-76, ph = tb-detH-ty;
 
-  // The ticket.
-  g.save(); g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 60; g.shadowOffsetY = 24; roundPath(g, M, ty, TW, tb-ty, 44); g.fillStyle = BODY; g.fill(); g.restore();
-  g.save(); roundPath(g, M, ty, TW, tb-ty, 44); g.clip(); g.beginPath(); g.rect(M, ty, TW, ph); g.clip();
+  // The photo.
+  g.save(); roundPath(g, M, ty, CW, ph, 10); g.clip();
   if (im){
-    const plain = plainEdge(im), fit = Math.min(TW/im.width, ph/im.height), fill = Math.max(TW/im.width, ph/im.height);
-    const put = (sc, src) => { const w = im.width*sc, hh = im.height*sc; g.drawImage(src || im, M+(TW-w)/2, ty+(ph-hh)/2, w, hh); };
-    if (plain){ g.fillStyle = plain; g.fillRect(M, ty, TW, ph); put(fit*0.96); }
+    const plain = plainEdge(im), fit = Math.min(CW/im.width, ph/im.height), fill = Math.max(CW/im.width, ph/im.height);
+    const put = (sc, src) => { const w = im.width*sc, hh = im.height*sc; g.drawImage(src || im, M+(CW-w)/2, ty+(ph-hh)/2, w, hh); };
+    if (plain){ g.fillStyle = plain; g.fillRect(M, ty, CW, ph); put(fit*0.96); }
     else if (fit/fill >= 0.8) put(fill);
     else {   // the whole photo, over a soft, darkened copy of itself (shrunk to a few pixels, so it blurs in every browser)
       const s = document.createElement('canvas'); s.width = 20; s.height = Math.max(2, Math.round(20*im.height/im.width)); s.getContext('2d').drawImage(im, 0, 0, s.width, s.height);
-      put(fill*1.15, s); g.fillStyle = 'rgba(8,9,10,.45)'; g.fillRect(M, ty, TW, ph); put(fit);
+      put(fill*1.15, s); g.fillStyle = 'rgba(12,13,14,.6)'; g.fillRect(M, ty, CW, ph); put(fit);
     }
-  } else {
-    const gr = g.createLinearGradient(M, ty, M+TW, ty+ph); gr.addColorStop(0, '#23282b'); gr.addColorStop(1, '#101214'); g.fillStyle = gr; g.fillRect(M, ty, TW, ph);
-    const b = Math.min(360, ph*0.6); drawBox(g, M+(TW-b)/2, ty+(ph-b)/2, b);
-  }
+  } else { g.fillStyle = '#1a1d1f'; g.fillRect(M, ty, CW, ph); const b = Math.min(300, ph*0.5); drawBox(g, M+(CW-b)/2, ty+(ph-b)/2, b); }
   g.restore();
-  // The tear line: a notch each side and a dashed line between.
-  g.fillStyle = '#0b0d0c'; for (const x of [M, W-M]){ g.beginPath(); g.arc(x, py, 24, 0, Math.PI*2); g.fill(); }
-  g.save(); g.setLineDash([12, 12]); g.strokeStyle = 'rgba(255,255,255,.2)'; g.lineWidth = 3; g.beginPath(); g.moveTo(M+40, py+1); g.lineTo(W-M-40, py+1); g.stroke(); g.restore();
 
-  // Details.
-  let y = py+44;
-  g.font = '700 26px '+CARD_FT; g.fillStyle = LIME; g.fillText(kick, cx, y+23); y += 26+18;
-  g.font = '700 '+nm.px+'px '+CARD_FT; g.fillStyle = '#fff'; nm.lines.forEach((t, i)=>g.fillText(t, cx, y + i*lh + Math.round(nm.px*0.9))); y += nm.lines.length*lh;
-  if (chips.h){ y += 22; g.font = '600 28px '+CARD_FT;
-    for (const c of chips.list){ roundPath(g, cx+c.x, y+c.y, c.w, c.h, 14); g.fillStyle = '#262b2e'; g.fill(); g.fillStyle = '#eef0f0'; g.textAlign = 'center'; g.fillText(c.t, cx+c.x+c.w/2, y+c.y+37); g.textAlign = 'left'; } y += chips.h; }
-  if (price>0 || cta){ y += 30;
-    let used = 0;
-    if (price>0){ const t = cardMoney(price); let px = 92; g.font = '400 '+px+'px '+CARD_FN; const max = cta ? cw*0.55 : cw; while (px>40 && g.measureText(t).width > max){ px -= 4; g.font = '400 '+px+'px '+CARD_FN; } used = slantText(g, t, cx, y+46+px*0.36, px, '#fff') + 50; }
-    if (cta){ const room = cw-used; let px = 38; g.font = '700 '+px+'px '+CARD_FT; while (px>24 && g.measureText(cta).width+80 > room){ px -= 2; g.font = '700 '+px+'px '+CARD_FT; }
-      const t = cardClip(g, cta, room-60), w = used ? Math.min(room, g.measureText(t).width+88) : cw, x = cx+cw-w;
-      roundPath(g, x, y, w, 92, 46); g.fillStyle = LIME; g.fill(); g.fillStyle = INK; g.textAlign = 'center'; g.fillText(t, x+w/2, y+46+px*0.36); g.textAlign = 'left'; }
-  }
+  // Details: category, name, sizes, then price and how to order side by side.
+  let y = ty+ph+40;
+  text(kick, M, y+22, '500', 26, SOFT); y += 26+16;
+  nm.lines.forEach((t, i)=>text(t, M, y + i*lh + Math.round(nm.px*0.92), '600', nm.px, '#fff')); y += nm.lines.length*lh;
+  if (chips.h){ y += 20; for (const c of chips.list){ roundPath(g, M+c.x+1, y+c.y+1, c.w-2, c.h-2, 6); g.strokeStyle = 'rgba(255,255,255,.3)'; g.lineWidth = 2; g.stroke();
+    g.font = '500 26px '+CARD_FT; g.fillStyle = '#e4e6e7'; g.textAlign = 'center'; g.fillText(c.t, M+c.x+c.w/2, y+c.y+34); g.textAlign = 'left'; } y += chips.h; }
+  y += 34; rule(y); y += 2+32;
+  const pt = price>0 ? money(price) : 'On request', half = cta ? CW*0.5-20 : CW;
+  const fitText = (t, max, px) => { do { g.font = '600 '+px+'px '+CARD_FT; if (g.measureText(t).width <= max) break; px -= 2; } while (px > 26); return [cardClip(g, t, max), px]; };
+  const [p1, ppx] = fitText(pt, half, price>0 ? 60 : 40);
+  text('Price', M, y+22, '500', 24, SOFT); text(p1, M, y+26+60, '600', ppx, '#fff');
+  if (cta){ const [c1, cpx] = fitText(cta, half, 40); text('To order', W-M, y+22, '500', 24, SOFT, true); text(c1, W-M, y+26+60, '600', cpx, '#fff', true); }
 
   // Footer: whose item it is, and Stockroom's address.
-  const fy = H-S.bottom-52; let fx = M;
-  if (logo){ g.save(); roundPath(g, M, fy, 52, 52, 14); g.clip(); const sc = Math.max(52/logo.width, 52/logo.height); g.drawImage(logo, M+(52-logo.width*sc)/2, fy+(52-logo.height*sc)/2, logo.width*sc, logo.height*sc); g.restore(); fx += 68; }
-  g.font = '500 28px '+CARD_FT; const site = 'stockroominc.com', sw = g.measureText(site).width; g.fillStyle = '#9aa0a4'; g.fillText(site, W-M-sw, fy+36);
-  g.font = '700 32px '+CARD_FT; g.fillStyle = '#fff'; g.fillText(cardClip(g, BRAND(), W-M-sw-30-fx), fx, fy+37);
+  rule(tb); const fy = H-S.bottom-44; let fx = M;
+  if (logo){ g.save(); roundPath(g, M, fy, 44, 44, 8); g.clip(); const sc = Math.max(44/logo.width, 44/logo.height); g.drawImage(logo, M+(44-logo.width*sc)/2, fy+(44-logo.height*sc)/2, logo.width*sc, logo.height*sc); g.restore(); fx += 60; }
+  const sw = text('stockroominc.com', W-M, fy+31, '500', 26, SOFT, true);
+  g.font = '600 28px '+CARD_FT; text(cardClip(g, BRAND(), W-M-sw-30-fx), fx, fy+32, '600', 28, '#fff');
   return {photo:!!im};
 }
 function openShareCards(items){
@@ -1326,9 +1311,9 @@ function openShareCards(items){
   const stage = h('div',{class:'cardstage'+(many ? ' many' : '')}), shapes = h('div',{class:'chips'}), note = h('p',{class:'hint',role:'status',style:'margin:8px 0 12px'});
   const label = many ? items.length+' cards' : 'card';
   const shareBtn = h('button',{class:'btn primary',type:'button',hidden:true},'Share '+label), saveBtn = h('button',{class:'btn',type:'button'},'Save '+(many ? items.length+' pictures' : 'picture'));
-  const tier = h('select',{}, h('option',{value:'none'},'No price'), priced.map(([k,l])=>h('option',{value:k}, many ? l+' price' : cardMoney(tierPrices(items[0])[k])+' ('+l+')'))); tier.value = priced.some(([k])=>k===o.tier) ? o.tier : 'none';   // an item with no price doesn't change the saved choice
+  const tier = h('select',{}, h('option',{value:'none'},'On request'), priced.map(([k,l])=>h('option',{value:k}, many ? l+' price' : money(tierPrices(items[0])[k])+' ('+l+')'))); tier.value = priced.some(([k])=>k===o.tier) ? o.tier : 'none';   // an item with no price doesn't change the saved choice
   const sizeCb = h('input',{type:'checkbox'}); sizeCb.checked = o.sizes;
-  const cta = h('input',{type:'text',maxlength:'28',value:o.cta,placeholder:'e.g. DM to order'});
+  const cta = h('input',{type:'text',maxlength:'28',value:o.cta,placeholder:'e.g. Send us a message'});
   const drawShapes = () => shapes.replaceChildren(...Object.entries(CARD_SHAPES).map(([k,s])=>h('button',{class:'chip',type:'button','aria-pressed':String(o.shape===k),onclick:()=>{ o.shape = k; drawShapes(); redraw(); }}, s.label)));
   async function redraw(){
     // The files are made ahead of the tap: phones only open the share sheet straight from one.
@@ -1360,7 +1345,7 @@ function openShareCards(items){
   });
   drawShapes();
   openSheet(many ? 'Share product cards' : 'Share product card', h('div',{}, shapes, stage, note,
-    h('div',{class:'grid2'}, field('Price on the card', tier), field('Button text', cta)),
+    h('div',{class:'grid2'}, field('Price on the card', tier), field('How to order', cta)),
     sized ? h('label',{class:'check'}, sizeCb, 'Show sizes in stock') : null,
     h('div',{class:'stickyfoot'}, h('div',{class:'foot',style:'flex-direction:column'}, shareBtn, saveBtn))), {noFocus:true});
   onSheetClose = ()=>{ turn++; clearTimeout(timer); urls.forEach(u=>URL.revokeObjectURL(u)); };

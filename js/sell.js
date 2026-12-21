@@ -110,6 +110,15 @@ function closed(text){
   screen(h('div', {class:'card auth'}, h('h1', {}, 'Sell page not open'), h('p', {}, text || 'This sell link is not open right now. Ask the business for a new link.')));
 }
 
+// The business's customer types (CTYPES in Stockroom's index.html). "None of these" is saved as no type.
+const KINDS = [['wholesale','Wholesale'],['retail','Retail store'],['streamer','Live streamer']];
+function kindField(label, current){
+  const sel = h('select', {}, h('option', {value:'', disabled:true, hidden:true}, 'Choose one'),
+    KINDS.map(([k, l]) => h('option', {value:k}, l)), h('option', {value:'none'}, 'None of these'));
+  sel.value = current || '';
+  return {node:h('label', {class:'f'}, h('span', {}, label), sel), sel, missing:() => !sel.value, value:() => sel.value === 'none' ? '' : sel.value};
+}
+
 function authScreen(mode){
   $('#tabs').hidden = true; $('#signout').hidden = true;
   mode = mode || 'signup';
@@ -119,9 +128,10 @@ function authScreen(mode){
   const name = h('input', {type:'text', autocomplete:'name', placeholder:'Your name'});
   const phone = h('input', {type:'tel', autocomplete:'tel', placeholder:'Phone number'});
   const payout = h('input', {type:'text', maxlength:'200', placeholder:'e.g. Zelle, Cash App, PayPal, check'});
+  const kind = kindField('Which one are you?');
   const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, mode === 'signup' ? 'Create account' : 'Sign in');
   const form = h('form', {novalidate:true},
-    mode === 'signup' ? [h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone),
+    mode === 'signup' ? [h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone), kind.node,
       h('label', {class:'f'}, h('span', {}, 'How you want to be paid (optional)'), payout)] : null,
     h('label', {class:'f'}, h('span', {}, 'Email'), email),
     h('label', {class:'f'}, h('span', {}, mode === 'signup' ? 'Choose a password (8 or more characters)' : 'Password'), pass),
@@ -132,12 +142,13 @@ function authScreen(mode){
     const em = email.value.trim();
     if (mode === 'signup' && !name.value.trim()){ msg.className = 'msg bad'; msg.textContent = 'Add your name.'; name.focus(); return; }
     if (mode === 'signup' && !phoneOk(phone.value)){ msg.className = 'msg bad'; msg.textContent = 'Add your phone number.'; phone.focus(); return; }
+    if (mode === 'signup' && kind.missing()){ msg.className = 'msg bad'; msg.textContent = 'Pick the one that fits you.'; kind.sel.focus(); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)){ msg.className = 'msg bad'; msg.textContent = 'Enter your email.'; email.focus(); return; }
     if (pass.value.length < 8){ msg.className = 'msg bad'; msg.textContent = 'The password needs 8 or more characters.'; pass.focus(); return; }
     go.disabled = true;
     try {
       if (mode === 'signup'){
-        try { sessionStorage.setItem('sell_join_' + KEY, JSON.stringify({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim()})); } catch(e){}
+        try { sessionStorage.setItem('sell_join_' + KEY, JSON.stringify({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim(), kind:kind.value()})); } catch(e){}
         const {data, error} = await sb.auth.signUp({email:em, password:pass.value, options:{emailRedirectTo:location.href}});
         if (error) throw error;
         if (!data.session){ msg.className = 'msg ok'; msg.textContent = 'Check your email to confirm your address, then come back to this page and sign in.'; go.disabled = false; return; }
@@ -181,22 +192,24 @@ function newPasswordScreen(){
   screen(h('div', {class:'card auth'}, h('h1', {}, 'Set a new password'), form));
 }
 
-// Name, phone and how to be paid: the first time (a screen) or later (a sheet).
+// Name, phone, business type and how to be paid: the first time (a screen) or later (a sheet).
 function detailsForm(label, done){
   const me = S.me || {};
   const name = h('input', {type:'text', autocomplete:'name', value:me.name || ''});
   const phone = h('input', {type:'tel', autocomplete:'tel', value:me.phone || ''});
   const payout = h('input', {type:'text', maxlength:'200', value:me.payout || '', placeholder:'e.g. Zelle, Cash App, PayPal, check'});
+  const kind = kindField('Which one are you?', S.me ? me.kind || 'none' : '');
   const msg = h('p', {class:'msg'});
   const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, label);
-  const form = h('form', {novalidate:true}, h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone),
+  const form = h('form', {novalidate:true}, h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone), kind.node,
     h('label', {class:'f'}, h('span', {}, 'How you want to be paid (optional)'), payout), go, msg);
   form.addEventListener('submit', async e => {
     e.preventDefault(); msg.className = 'msg'; msg.textContent = '';
     if (!name.value.trim()){ msg.className = 'msg bad'; msg.textContent = 'Add your name.'; name.focus(); return; }
     if (!phoneOk(phone.value)){ msg.className = 'msg bad'; msg.textContent = 'Add your phone number.'; phone.focus(); return; }
+    if (kind.missing()){ msg.className = 'msg bad'; msg.textContent = 'Pick the one that fits you.'; kind.sel.focus(); return; }
     go.disabled = true;
-    try { await join({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim()}); await done(); }
+    try { await join({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim(), kind:kind.value()}); await done(); }
     catch(err){ msg.className = 'msg bad'; msg.textContent = errText(err); go.disabled = false; }
   });
   return form;
@@ -209,7 +222,7 @@ function joinScreen(){
     detailsForm('Continue', afterSignIn)));
 }
 async function join(d){
-  const {error} = await sb.rpc('sell_join', {key:KEY, name:d.name, phone:d.phone || '', payout:d.payout || ''});
+  const {error} = await sb.rpc('sell_join', {key:KEY, name:d.name, phone:d.phone || '', payout:d.payout || '', kind:d.kind == null ? null : d.kind});
   if (error) throw error;
   try { sessionStorage.removeItem('sell_join_' + KEY); } catch(e){}
 }

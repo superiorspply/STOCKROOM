@@ -46,8 +46,9 @@ header.top .wrap{display:flex;align-items:center;gap:12px;min-height:62px}
 .auth p{color:var(--muted);margin:0 0 16px}
 label.f{display:block;margin:0 0 12px}
 label.f span{display:block;font-size:13px;color:var(--muted);margin:0 0 5px}
-input[type=text],input[type=email],input[type=password],input[type=tel],input[type=search],input[type=number],textarea{width:100%;background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;outline:none}
-input:focus,textarea:focus{border-color:var(--accent-text)}
+input[type=text],input[type=email],input[type=password],input[type=tel],input[type=search],input[type=number],select,textarea{width:100%;background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;outline:none}
+select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:30px}
+input:focus,textarea:focus,select:focus{border-color:var(--accent-text)}
 .seg{display:flex;background:var(--surface2);border-radius:12px;padding:4px;margin:0 0 16px}
 .seg button{flex:1;border:0;background:none;padding:8px;border-radius:9px;font-weight:600;cursor:pointer;color:var(--muted)}
 .seg button[aria-selected=true]{background:var(--surface);color:var(--ink)}

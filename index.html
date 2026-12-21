@@ -2996,6 +2996,8 @@ async function loadPortal(quiet){
 setInterval(()=>{ if (state.isAdmin && state.status==='live' && !document.hidden && Date.now()-(state.portalAt||0) > ((state.tab==='reports' && state.rview==='portal') || state.tab==='portal' ? 55000 : 300000)) loadPortal(true); }, 15000);
 const portalWaiting = () => state.portal ? state.portal.orders.filter(o=>o.status==='new').length + state.portal.accounts.filter(a=>a.status==='pending').length : 0;
 const portalAccountOf = o => (state.portal && state.portal.accounts || []).find(a=>a.user_id===o.user_id) || null;
+// The customer type someone picked for themselves when signing up on the order or sell page (a CTYPES key), as a badge.
+const kindBadge = a => a && ctypeLabel(a.kind) ? h('span',{class:'tbadge'}, ctypeLabel(a.kind)) : null;
 const portalWho = a => a ? (a.shop ? a.shop+' · '+a.name : a.name) : 'Customer';
 // One "label: value" row on the portal sheets; a phone or email becomes a link.
 const portalLine = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere;white-space:pre-line;text-align:right'}, v)) : null;
@@ -3008,7 +3010,7 @@ function portalContact(a){
   const addrs = c ? addrList(c) : [];
   const ship = addrs.length ? addrs.map(x=>(addrs.length>1 && x.label ? x.label+': ' : '')+x.text).join('\n') : (a.address || '');
   return h('div',{class:'row wide pcontact',style:'display:grid;gap:2px'},
-    portalLine('Name', a.name), portalLine('Shop', a.shop),
+    portalLine('Name', a.name), portalLine('Shop', a.shop), portalLine('Customer type', ctypeLabel(c && c.type) || ctypeLabel(a.kind)),
     portalLine('Phone', phone, phone ? 'tel:'+phone.replace(/[^\d+]/g,'') : null),
     portalLine('Email', email, email ? 'mailto:'+email : null),
     portalLine('Ship to', ship));
@@ -3027,7 +3029,7 @@ function renderPortal(){
   if (pending.length){
     host.append(h('div',{class:'grp'}, 'Waiting for approval ', h('span',{}, String(pending.length))));
     host.append(h('div',{class:'row wide'}, pending.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
-      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a))),
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a))),
       h('span',{class:'attc','aria-hidden':'true'},'›')))));
   }
   const f = state.pofilter || 'new';
@@ -3043,7 +3045,7 @@ function renderPortal(){
   if (others.length){
     host.append(h('div',{class:'grp'}, 'Customers ', h('span',{}, String(others.length))));
     host.append(h('div',{class:'row wide'}, others.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
-      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a))),
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a))),
       h('span',{class:'attc','aria-hidden':'true'},'›')))));
   }
 }
@@ -3083,13 +3085,18 @@ function openPortalAccount(userId){
   const linked = a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
   const sel = h('select',{}, h('option',{value:'__new'}, '+ New customer: '+(a.shop || a.name)), sortedCustomers().map(c=>h('option',{value:c.id}, c.name + (c.handle ? ' ('+c.handle+')' : ''))));
   sel.value = linked || '__new';
+  // A new customer starts with the type they picked at sign-up (wholesale if they gave none); it can be corrected here.
+  const type = typeSelect(); type.value = ctypeLabel(a.kind) ? a.kind : 'wholesale';
+  const typeBox = h('div',{}, field('Customer type', type, ctypeLabel(a.kind) ? 'They picked '+ctypeLabel(a.kind)+' when they signed up. Change it if that is not right.' : null));
+  const syncType = ()=>{ typeBox.hidden = sel.value!=='__new'; };
+  sel.addEventListener('change', syncType); syncType();
   const act = async (status)=>{
     err.textContent = '';
     let cid = null;
     if (status==='approved'){
       cid = sel.value;
       if (cid==='__new'){
-        const ok = await write(async()=>{ const ref = state.db.collection('customers').doc(); await ref.set({name:a.shop || a.name, type:'wholesale', handle:'', phone:a.phone||'', email:a.email||'', addresses:a.address ? [{label:'Shipping', text:a.address}] : [], address:'', notes:'Wholesale portal: '+a.name+(a.shop ? ' ('+a.shop+')' : ''), createdAt:nowIso()}); cid = ref.id; });
+        const ok = await write(async()=>{ const ref = state.db.collection('customers').doc(); await ref.set({name:a.shop || a.name, type:type.value, handle:'', phone:a.phone||'', email:a.email||'', addresses:a.address ? [{label:'Shipping', text:a.address}] : [], address:'', notes:'Wholesale portal: '+a.name+(a.shop ? ' ('+a.shop+')' : ''), createdAt:nowIso()}); cid = ref.id; });
         if (!ok || cid==='__new'){ err.textContent = 'Could not add the customer.'; return; }
       } else {
         // Linking to a customer already in Stockroom: fill in what their profile is missing.
@@ -3099,6 +3106,7 @@ function openPortalAccount(userId){
           const patch = {};
           if (!c.phone && a.phone) patch.phone = a.phone;
           if (!c.email && a.email) patch.email = a.email;
+          if (!c.type && ctypeLabel(a.kind)) patch.type = a.kind;
           if (a.address && !addrs.some(x=>norm(x.text)===norm(a.address))){ patch.addresses = addrs.concat([{label:'Shipping', text:a.address}]); patch.address = ''; }
           if (Object.keys(patch).length) await write(()=>state.db.collection('customers').doc(cid).update(Object.assign(patch, {updatedAt:nowIso()})));
         }
@@ -3110,8 +3118,9 @@ function openPortalAccount(userId){
   const line = portalLine;
   openSheet(portalWho(a), h('div',{style:'display:grid;gap:14px'},
     h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, paBadge(a), h('span',{class:'hint'}, 'Signed up '+fmtDate(a.created_at))),
-    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Ship to', (a.address||'').replace(/\n/g, ', '))),
-    a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new wholesale customer. Their phone, email and shipping address are saved to the customer.') : null,
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Signed up as', ctypeLabel(a.kind)), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Ship to', (a.address||'').replace(/\n/g, ', '))),
+    a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new customer. Their phone, email and shipping address are saved to the customer.') : null,
+    a.status!=='blocked' ? typeBox : null,
     err,
     h('div',{class:'foot',style:'flex-wrap:wrap'},
       a.status==='approved'
@@ -3140,7 +3149,7 @@ function openPortalOrder(id){
     if (C.lines.length && C.portalOrder!==o.id && !sure){ sure = true; err.textContent = 'Your cart already has items. Tap Make invoice again to replace them with this order.'; return; }
     const cid = a && a.customer_id && state.customers.some(c=>c.id===a.customer_id) ? a.customer_id : '';
     let uid = C.uid||0;
-    Object.assign(C, {cid:cid || (a ? '__new' : ''), newName:cid ? '' : (a ? (a.shop || a.name) : ''), newHandle:'', newType:'wholesale', ship:'', note:'', date:'', carry:null, portalOrder:o.id,
+    Object.assign(C, {cid:cid || (a ? '__new' : ''), newName:cid ? '' : (a ? (a.shop || a.name) : ''), newHandle:'', newType:a && ctypeLabel(a.kind) ? a.kind : 'wholesale', ship:'', note:'', date:'', carry:null, portalOrder:o.id,
       lines:checks.filter(c=>c.it && c.have>0).map(c=>({uid:++uid, id:c.it.id, size:isSized(c.it) ? (c.l.size || 'Unsized') : '', qty:String(Math.min(c.q, c.have)), per:caseItem(c.it) && Math.min(c.q, c.have) % int(c.it.caseQty)===0 ? int(c.it.caseQty) : 0, level:'auto', touched:false, priceVal:'', needPrice:!!c.l.on_request && !(num(c.it.price) > 0)}))});
     C.uid = uid;
     closeSheet(); startInvoice(); drawCart();
@@ -3219,13 +3228,13 @@ function renderSellOffers(){
   else host.append(h('div',{class:'row wide'}, list.map(o=>{ const a = sellerOf(o), u = soUnits(o);
     return h('button',{class:'att billrow',type:'button',onclick:()=>openSellOffer(o.id)},
       h('span',{class:'attl'}, h('span',{}, sellerName(a)), h('small',{}, [fmtDateTime(o.created_at), fmtN(u)+' unit'+(u===1?'':'s'), (o.lines||[]).slice(0,2).map(l=>l.name).join(', ')+((o.lines||[]).length>2 ? ' +'+((o.lines||[]).length-2)+' more' : '')].join(' · ')),
-        h('span',{class:'billbadges'}, soBadge(o), (o.photos||[]).length ? h('span',{class:'badge b-out'}, (o.photos||[]).length+' photo'+((o.photos||[]).length===1?'':'s')) : null)),
+        h('span',{class:'billbadges'}, soBadge(o), kindBadge(a), (o.photos||[]).length ? h('span',{class:'badge b-out'}, (o.photos||[]).length+' photo'+((o.photos||[]).length===1?'':'s')) : null)),
       h('span',{class:'attv'}, money(o.offer_total!=null && o.status!=='new' ? o.offer_total : o.ask_total)), h('span',{class:'attc','aria-hidden':'true'},'›')); })));
   if (S.sellers.length){
     host.append(h('div',{class:'grp'}, 'Sellers ', h('span',{}, String(S.sellers.length))));
     host.append(h('div',{class:'row wide'}, S.sellers.map(a=>{ const n = S.offers.filter(o=>o.user_id===a.user_id).length;
       return h('button',{class:'att billrow',type:'button',onclick:()=>openSeller(a.user_id)},
-        h('span',{class:'attl'}, h('span',{}, a.name), h('small',{}, [a.email, a.phone, n+' offer'+(n===1?'':'s')].filter(Boolean).join(' · ')), a.status==='blocked' ? h('span',{class:'billbadges'}, h('span',{class:'badge b-out'}, 'Blocked')) : null),
+        h('span',{class:'attl'}, h('span',{}, a.name), h('small',{}, [a.email, a.phone, n+' offer'+(n===1?'':'s')].filter(Boolean).join(' · ')), a.status==='blocked' || kindBadge(a) ? h('span',{class:'billbadges'}, a.status==='blocked' ? h('span',{class:'badge b-out'}, 'Blocked') : null, kindBadge(a)) : null),
         h('span',{class:'attc','aria-hidden':'true'},'›')); })));
   }
 }
@@ -3266,7 +3275,7 @@ function openSeller(userId){
   const offers = state.sell.offers.filter(o=>o.user_id===a.user_id);
   openSheet(a.name, h('div',{style:'display:grid;gap:14px'},
     h('div',{class:'hint'}, 'Seller since '+fmtDate(a.created_at)+(a.status==='blocked' ? ' · Blocked' : '')),
-    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Gets paid by', a.payout)),
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Type', ctypeLabel(a.kind)), line('Gets paid by', a.payout)),
     offers.length ? h('div',{class:'row wide'}, offers.map(o=>h('button',{class:'att billrow',type:'button',onclick:()=>openSellOffer(o.id)},
       h('span',{class:'attl'}, h('span',{}, fmtDateTime(o.created_at)), h('span',{class:'billbadges'}, soBadge(o))), h('span',{class:'attv'}, money(o.offer_total!=null && o.status!=='new' ? o.offer_total : o.ask_total))))) : null,
     err,
@@ -3309,7 +3318,7 @@ function openSellOffer(id){
   const agreed = o.status==='accepted' || o.status==='bought';
   const priceOf = i => agreed && o.offer && o.offer[i]!=null ? num(o.offer[i]) : num(o.lines[i].price);
   openSheet('Offer from '+sellerName(a), h('div',{style:'display:grid;gap:12px'},
-    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, soBadge(o), h('span',{class:'hint'}, 'Sent '+fmtDateTime(o.created_at))),
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, soBadge(o), kindBadge(a), h('span',{class:'hint'}, 'Sent '+fmtDateTime(o.created_at))),
     a ? h('button',{class:'hint linkish',type:'button',style:'background:none;border:0;padding:0;text-align:left;cursor:pointer;color:var(--muted)',onclick:()=>openSeller(a.user_id)}, [a.email, a.phone, a.payout ? 'paid by '+a.payout : ''].filter(Boolean).join(' · ')) : null,
     (o.photos||[]).length ? photos : null,
     h('div',{class:'row wide',style:'display:grid;gap:0'}, (o.lines||[]).map((l,i)=>h('div',{class:'hrow2',style:'gap:10px'},

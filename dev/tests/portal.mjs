@@ -39,6 +39,9 @@ try {
   await C.getByLabel('Your name').fill('Jamie Rivera'); await C.getByLabel('Shop or business').fill('Corner Shop');
   await C.getByLabel('Email').fill(`buyer-${run}@shop.test`); await C.getByLabel(/password/i).fill('correct-horse-9');
   await C.getByRole('button', {name:'Create account'}).click();
+  await C.getByText('Pick the one that fits you.').waitFor({timeout:5000}); check(true, 'sign-up asks what kind of business they are');
+  await C.getByLabel('What kind of business are you?').selectOption({label:'Live streamer'});
+  await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your phone number.').waitFor({timeout:5000}); check(true, 'sign-up asks for a phone number');
   await C.getByLabel('Phone').fill('(908) 555-0142');
   await C.getByRole('button', {name:'Create account'}).click();
@@ -62,11 +65,13 @@ try {
   await P.locator('.billrow', {hasText:'Corner Shop'}).click();
   const sheet = await P.locator('.sheet').textContent();
   check(sheet.includes('12 Market St, Hackettstown, NJ 07840') && sheet.includes('(908) 555-0142'), 'owner sees the phone and shipping address');
+  check(await P.locator('.sheet').getByLabel('Customer type').inputValue() === 'streamer', 'the type the customer picked is filled in for the owner');
   await P.getByRole('button', {name:'Approve'}).click();
   await P.getByText('Approved. They can order now.').waitFor({timeout:10000});
   check(true, 'owner approves the customer');
   const cust = await P.evaluate(async () => { const db = await window.claude.use('db'); const s = await db.collection('customers').get(); return s.docs.map(d => d.data()).find(c => c.name === 'Corner Shop'); });
   check(cust && cust.phone === '(908) 555-0142' && /@shop\.test$/.test(cust.email) && cust.addresses[0].text === '12 Market St\nHackettstown, NJ 07840', 'approving adds the customer with phone, email and shipping address');
+  check(cust && cust.type === 'streamer', 'the new customer gets the type they picked');
 
   await C.getByRole('button', {name:'Check again'}).click();
   await C.getByText('Widget').first().waitFor({timeout:10000});

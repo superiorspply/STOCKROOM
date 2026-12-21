@@ -163,6 +163,7 @@ begin
 end $$;
 
 -- The signed-in person's seller account with this company, if any; folder is where their photos go.
+drop function if exists public.sell_me(text);   -- a later migration adds to what it returns
 create or replace function public.sell_me(key text)
 returns table(status text, name text, phone text, payout text, email text, folder text)
 language plpgsql stable security definer set search_path = '' as $$

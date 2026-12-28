@@ -2,6 +2,10 @@
 // approves them, the customer orders, and the owner turns the order into an invoice that the customer then sees.
 // Run against the local server (node dev/server.mjs): node dev/tests/portal.mjs
 import {browser, context, page, SITE} from './helpers.mjs';
+import path from 'node:path';
+import fs from 'node:fs';
+const SHOTS = process.argv[2] || process.env.SHOTS || '';
+if (SHOTS) fs.mkdirSync(SHOTS, {recursive:true});
 
 const results = [], errs = [];
 const check = (ok, msg) => { results.push((ok ? 'PASS ' : 'FAIL ') + msg); };
@@ -44,6 +48,10 @@ try {
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your phone number.').waitFor({timeout:5000}); check(true, 'sign-up asks for a phone number');
   await C.getByLabel('Phone').fill('(908) 555-0142');
+  const texts = C.getByLabel('OK to text me offers');
+  check(!(await texts.isChecked()) && /Optional\..*marketing texts.*Reply STOP/.test(await C.locator('.textok p').textContent()), 'the text offers box starts empty and says what it means');
+  await texts.check();
+  if (SHOTS) await C.locator('.textok').screenshot({path:path.join(SHOTS, 'order-signup.png')});
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your full shipping address.').waitFor({timeout:5000}); check(true, 'sign-up asks for a shipping address');
   await C.getByPlaceholder('Street address, suite or unit').fill('12 Market St'); await C.getByPlaceholder('City').fill('Hackettstown');
@@ -65,6 +73,8 @@ try {
   await P.locator('.billrow', {hasText:'Corner Shop'}).click();
   const sheet = await P.locator('.sheet').textContent();
   check(sheet.includes('12 Market St, Hackettstown, NJ 07840') && sheet.includes('(908) 555-0142'), 'owner sees the phone and shipping address');
+  check(/OK to text offersYes, since/.test(sheet), 'the owner sees they said yes to text offers');
+  if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'approve.png')});
   check(await P.locator('.sheet').getByLabel('Customer type').inputValue() === 'streamer', 'the type the customer picked is filled in for the owner');
   await P.getByRole('button', {name:'Approve'}).click();
   await P.getByText('Approved. They can order now.').waitFor({timeout:10000});

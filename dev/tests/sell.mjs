@@ -51,12 +51,20 @@ try {
   await C.getByText('Pick the one that fits you.').waitFor({timeout:5000}); check(true, 'sign-up asks which kind of business they are');
   await C.getByLabel('Which one are you?').selectOption({label:'Retail store'});
   await C.getByLabel(/How you want to be paid/).fill('Zelle 908-555-0199');
+  check(!(await C.getByLabel('OK to text me offers').isChecked()), 'the text offers box starts empty');
+  if (SHOTS) await C.locator('.textok').screenshot({path:path.join(SHOTS, 'sell-signup.png')});
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByRole('heading', {name:'What do you have?'}).waitFor({timeout:10000});
   check((await C.locator('.who').textContent()).includes('Riley Chen'), 'the seller is signed up and sees the Sell tab');
 
   await C.getByRole('button', {name:'Your details'}).click();
   check(await C.locator('.sheet').getByLabel('Which one are you?').inputValue() === 'retail', 'the seller sees their business type in their details');
+  const texts = C.locator('.sheet').getByLabel('OK to text me offers');
+  check(!(await texts.isChecked()), 'leaving the box empty is saved as no');
+  await texts.check(); await C.locator('.sheet').getByRole('button', {name:'Save'}).click();
+  await C.getByText('Details saved').waitFor({timeout:10000});
+  await C.getByRole('button', {name:'Your details'}).click();
+  check(await C.locator('.sheet').getByLabel('OK to text me offers').isChecked(), 'a seller can say yes to text offers later');
   await C.locator('.sheet .x').click();
 
   // Two items and a photo.

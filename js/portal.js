@@ -114,6 +114,14 @@ function kindField(label, current){
   return {node:h('label', {class:'f'}, h('span', {}, label), sel), sel, missing:() => !sel.value, value:() => sel.value === 'none' ? '' : sel.value};
 }
 
+// Leave to text offers. Never ticked for them and never needed (US marketing-text rules); the answer is saved with the
+// sign-up. If this wording changes, keep: who texts, that it is marketing and may be automated, optional, rates, STOP.
+function textField(why, current){
+  const box = h('input', {type:'checkbox', 'aria-describedby':'textfine'}); box.checked = !!current;
+  return {node:h('div', {class:'textok'}, h('label', {}, box, h('span', {}, 'OK to text me offers')),
+    h('p', {id:'textfine'}, 'Optional. ' + S.info.company_name + ' can send recurring marketing texts, some of them automated, to the phone number above. ' + why + ' Message frequency varies. Message and data rates may apply. Reply STOP to stop.')), value:() => box.checked};
+}
+
 /* ---------- one item from its own link ---------- */
 // Someone who taps an item's link sees it, picks a size and quantity, and signs up (or in) to order it. What they
 // picked is kept until it has been sent, so it survives the confirmation email opening a new tab.
@@ -170,10 +178,10 @@ function authScreen(mode){
   const name = h('input', {type:'text', autocomplete:'name', placeholder:'Your name'});
   const shop = h('input', {type:'text', autocomplete:'organization', placeholder:'Shop or business name'});
   const phone = h('input', {type:'tel', autocomplete:'tel', placeholder:'Phone number'});
-  const addr = addrFields(), kind = kindField('What kind of business are you?');
+  const addr = addrFields(), kind = kindField('What kind of business are you?'), texts = textField('You can buy from us without it.');
   const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, mode === 'signup' ? (wanted() ? 'Create account and order' : 'Create account') : 'Sign in');
   const form = h('form', {novalidate:true},
-    mode === 'signup' ? [h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Shop or business'), shop), kind.node, h('label', {class:'f'}, h('span', {}, 'Phone'), phone), addr.node] : null,
+    mode === 'signup' ? [h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Shop or business'), shop), kind.node, h('label', {class:'f'}, h('span', {}, 'Phone'), phone), texts.node, addr.node] : null,
     h('label', {class:'f'}, h('span', {}, 'Email'), email),
     h('label', {class:'f'}, h('span', {}, mode === 'signup' ? 'Choose a password (8 or more characters)' : 'Password'), pass),
     go, msg,
@@ -192,7 +200,7 @@ function authScreen(mode){
       if (mode === 'signup'){
         const {data, error} = await sb.auth.signUp({email:em, password:pass.value, options:{emailRedirectTo:location.href}});
         if (error) throw error;
-        try { (wanted() ? localStorage : sessionStorage).setItem('portal_join_' + KEY, JSON.stringify({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value(), kind:kind.value()})); } catch(e){}
+        try { (wanted() ? localStorage : sessionStorage).setItem('portal_join_' + KEY, JSON.stringify({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value(), kind:kind.value(), textOk:texts.value()})); } catch(e){}
         if (!data.session){ msg.className = 'msg ok'; msg.textContent = wanted() ? 'Check your email and tap the link in it. That confirms your address and sends your order.' : 'Check your email to confirm your address. Then come back to this page in about an hour (at most 24 hours) and sign in to see our stock once we have approved you.'; go.disabled = false; return; }
         S.session = data.session; await afterSignIn();
       } else {
@@ -245,10 +253,10 @@ function joinScreen(){
   $('#tabs').hidden = true; $('#cartbar').hidden = true; $('#signout').hidden = false;
   const em = S.session.user.email || '';
   const name = h('input', {type:'text', autocomplete:'name'}), shop = h('input', {type:'text', autocomplete:'organization'}), phone = h('input', {type:'tel', autocomplete:'tel'});
-  const addr = addrFields(), kind = kindField('What kind of business are you?');
+  const addr = addrFields(), kind = kindField('What kind of business are you?'), texts = textField('You can buy from us without it.');
   const msg = h('p', {class:'msg'});
   const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, 'Ask for access');
-  const form = h('form', {}, h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Shop or business'), shop), kind.node, h('label', {class:'f'}, h('span', {}, 'Phone'), phone), addr.node, go, msg);
+  const form = h('form', {}, h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Shop or business'), shop), kind.node, h('label', {class:'f'}, h('span', {}, 'Phone'), phone), texts.node, addr.node, go, msg);
   form.addEventListener('submit', async e => {
     e.preventDefault();
     if (!name.value.trim()){ msg.className = 'msg bad'; msg.textContent = 'Add your name.'; return; }
@@ -256,13 +264,13 @@ function joinScreen(){
     if (!phoneOk(phone.value)){ msg.className = 'msg bad'; msg.textContent = 'Add your phone number.'; phone.focus(); return; }
     if (addr.missing()){ msg.className = 'msg bad'; msg.textContent = 'Add your full shipping address.'; addr.missing().focus(); return; }
     go.disabled = true;
-    try { await join({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value(), kind:kind.value()}); await afterSignIn(); }
+    try { await join({name:name.value.trim(), shop:shop.value.trim(), phone:phone.value.trim(), address:addr.value(), kind:kind.value(), textOk:texts.value()}); await afterSignIn(); }
     catch(err){ msg.className = 'msg bad'; msg.textContent = errText(err); go.disabled = false; }
   });
   screen(h('div', {class:'card auth'}, wantedNote() || checkBack(), h('h1', {}, 'Ask for a wholesale account'), h('p', {}, 'Signed in as ' + em + '. Tell us who you are and we will approve your account.'), form));
 }
 async function join(d){
-  const {error} = await sb.rpc('portal_join', {key:KEY, name:d.name, shop:d.shop || '', phone:d.phone || '', address:d.address || '', kind:d.kind || ''});
+  const {error} = await sb.rpc('portal_join', {key:KEY, name:d.name, shop:d.shop || '', phone:d.phone || '', address:d.address || '', kind:d.kind || '', text_ok:d.textOk == null ? null : d.textOk});
   if (error) throw error;
   try { sessionStorage.removeItem('portal_join_' + KEY); localStorage.removeItem('portal_join_' + KEY); } catch(e){}
 }

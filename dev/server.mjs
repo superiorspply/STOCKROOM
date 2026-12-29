@@ -209,6 +209,50 @@ async function mockUps(req, res, url){
   return bad('404', 'Not found', 404);
 }
 
+/* ---------- a stand-in Twilio (supabase/functions/calls) ---------- */
+// The account has one number, TW.number, with a texting webhook that must never change. Requests to the function are
+// signed like Twilio's. The browser phone (Voice SDK) is faked in dev/tests/calls.mjs, which uses:
+//   POST /mock-twilio/connect {token, params}: an employee calls out (checks the pass, asks the function what to do)
+//   POST /mock-twilio/incoming {from}: a customer calls in; answers with the call's id and the TwiML
+//   POST /mock-twilio/hook {url, params, forge}: any later notice from Twilio (forge signs it wrongly)
+//   GET /mock-twilio/state: the number, the TwiML app and every REST request
+const TW = {sid:'AC' + 'a'.repeat(32), auth:'twilio-auth-token', key:'SK' + 'b'.repeat(32), secret:'twilio-key-secret', number:'+18625550100', n:0, app:null, log:[],
+  pn:{sid:'PN' + 'c'.repeat(32), phone_number:'+18625550100', capabilities:{voice:true, SMS:true}, voice_url:'https://demo.twilio.com/welcome/voice/', voice_method:'POST', voice_application_sid:'', status_callback:'', status_callback_method:'POST', sms_url:'https://texts.example/inbox'}};
+async function twilioHook(target, params, forge){
+  const form = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  const text = target + Object.keys(form).sort().map(k => k + form[k]).join('');
+  const r = await fetch(target, {method:'POST', headers:{'content-type':'application/x-www-form-urlencoded', 'x-twilio-signature':crypto.createHmac('sha1', forge ? 'wrong' : TW.auth).update(text).digest('base64')}, body:new URLSearchParams(form)});
+  return {status:r.status, body:await r.text()};
+}
+async function mockTwilio(req, res, url){
+  const p = url.pathname.replace('/mock-twilio', ''), raw = req.method === 'POST' ? (await readBody(req)).toString() : '';
+  if (p === '/state') return send(res, 200, {number:TW.pn, app:TW.app, log:TW.log});
+  if (p === '/hook'){ const b = JSON.parse(raw); return send(res, 200, await twilioHook(b.url, b.params, b.forge)); }
+  if (p === '/incoming'){
+    const sid = 'CA' + String(++TW.n).padStart(32, '0');
+    return send(res, 200, {sid, ...(await twilioHook(TW.pn.voice_url, {CallSid:sid, AccountSid:TW.sid, From:JSON.parse(raw).from, To:TW.number, CallStatus:'ringing', Direction:'inbound'}))});
+  }
+  if (p === '/connect'){
+    const b = JSON.parse(raw), [hd, pl, sig] = b.token.split('.');
+    const ok = crypto.createHmac('sha256', TW.secret).update(hd + '.' + pl).digest('base64url') === sig;
+    const head = JSON.parse(Buffer.from(hd, 'base64url')), t = JSON.parse(Buffer.from(pl, 'base64url'));
+    if (!ok || head.cty !== 'twilio-fpa;v=1' || t.iss !== TW.key || t.sub !== TW.sid || !TW.app || t.grants.voice.outgoing.application_sid !== TW.app.sid) return send(res, 401, {message:'bad pass'});
+    const sid = 'CA' + String(++TW.n).padStart(32, '0');
+    return send(res, 200, {sid, identity:t.grants.identity, ...(await twilioHook(TW.app.VoiceUrl, {...b.params, CallSid:sid, AccountSid:TW.sid, From:'client:' + t.grants.identity, Direction:'inbound'}))});
+  }
+  const m = p.match(/^\/2010-04-01\/Accounts\/([^/.]+)(.*)$/); if (!m) return send(res, 404, {message:'not found'});
+  const who = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString(), form = Object.fromEntries(new URLSearchParams(raw));
+  if (m[1] !== TW.sid || ![TW.sid + ':' + TW.auth, TW.key + ':' + TW.secret].includes(who)) return send(res, 401, {message:'Authenticate'});
+  TW.log.push({method:req.method, path:m[2] + url.search, form});
+  if (m[2] === '.json') return who.startsWith('AC') ? send(res, 200, {sid:TW.sid, status:'active'}) : send(res, 401, {message:'Authenticate'});
+  if (m[2] === '/IncomingPhoneNumbers.json') return send(res, 200, {incoming_phone_numbers:url.searchParams.get('PhoneNumber') === TW.number ? [TW.pn] : []});
+  if (m[2] === '/IncomingPhoneNumbers/' + TW.pn.sid + '.json'){ for (const [k, v] of Object.entries(form)) TW.pn[k.replace(/(?!^)([A-Z])/g, '_$1').toLowerCase()] = v; return send(res, 200, TW.pn); }
+  if (m[2] === '/Applications.json'){ TW.app = {sid:'AP' + 'd'.repeat(32), ...form}; return send(res, 201, TW.app); }
+  if (TW.app && m[2] === '/Applications/' + TW.app.sid + '.json'){ Object.assign(TW.app, form); return send(res, 200, TW.app); }
+  if (m[2].startsWith('/Recordings/')){ res.writeHead(200, {'content-type':'audio/mpeg'}); return res.end(Buffer.from('ID3-mock-voicemail')); }
+  return send(res, 404, {message:'not found'});
+}
+
 /* ---------- http helpers ---------- */
 const CORS = {'access-control-allow-origin':'*', 'access-control-allow-headers':'*', 'access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-expose-headers':'*'};
 function send(res, code, body, headers){
@@ -419,6 +463,7 @@ async function edgeFunction(name){
     TIKTOK_API_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/api', TIKTOK_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-tiktok/auth',
     STOCKX_API_BASE:'http://localhost:' + API_PORT + '/mock-stockx/api', STOCKX_AUTH_BASE:'http://localhost:' + API_PORT + '/mock-stockx/auth',
     UPS_API_BASE:'http://localhost:' + API_PORT + '/mock-ups', RESEND_API_BASE:'http://localhost:' + API_PORT + '/mock-resend',
+    TWILIO_API_BASE:'http://localhost:' + API_PORT + '/mock-twilio', TWILIO_ACCOUNT_SID:TW.sid, TWILIO_AUTH_TOKEN:TW.auth, TWILIO_API_KEY_SID:TW.key, TWILIO_API_KEY_SECRET:TW.secret,
     STRIPE_PAY_API_BASE:'http://localhost:' + API_PORT + '/mock-stripe-pay',
     SITE_URL:'http://localhost:' + SITE_PORT});
   let handler = null;
@@ -633,6 +678,7 @@ const api = http.createServer(async (req, res) => {
       if (b.ship || b.deliver){ const o = TT.orders.find(x => x.id === (b.ship || b.deliver)); if (o){ o.status = b.ship ? 'IN_TRANSIT' : 'DELIVERED'; o.update_time = Math.floor(Date.now() / 1000); } return send(res, 200, {ok:!!o}); } TT.orders.push(mockOrder(5000 + TT.orders.length, Math.floor(Date.now() / 1000), b.name || 'Squishy Butter', b.price || 12)); return send(res, 200, {ok:true}); }
     if (url.pathname.startsWith('/mock-tiktok')) return await mockTikTok(req, res, url);
     if (url.pathname.startsWith('/mock-stockx')) return await mockStockX(req, res, url);
+    if (url.pathname.startsWith('/mock-twilio')) return await mockTwilio(req, res, url);
     if (url.pathname.startsWith('/mock-ups')) return await mockUps(req, res, url);
     if (url.pathname.startsWith('/mock-resend')) return await mockResend(req, res, url);
     if (url.pathname.startsWith('/mock-stripe-pay')) return await mockStripePay(req, res, url);

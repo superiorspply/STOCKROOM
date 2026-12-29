@@ -228,6 +228,16 @@ Stockroom can show UPS rates, buy a UPS label for an invoice (charged to your ow
 
 Owners and admins set it up; owners, admins and staff can buy labels and check tracking. Viewers can't.
 
+## Phone calls (Twilio)
+
+Employees make and answer calls on the company's Twilio number inside Stockroom. Texting is not part of this.
+
+1. **Add the keys as Supabase secrets.** In Supabase, go to **Edge Functions → Secrets** and add `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` (from the Twilio dashboard), and `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` (in Twilio: **Settings → Account settings → API keys & auth tokens → Create API key**, type **Standard**, region United States). Never put them in this repo or in the site.
+2. **Update the database.** In the **SQL Editor**, run [`supabase/migrations/20261226000000_calls.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261226000000_calls.sql).
+3. **Deploy the function.** Go to **Edge Functions → Deploy a new function → Via Editor**, name it exactly `calls`, replace the sample code with everything in [`supabase/functions/calls/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/calls/index.ts), and deploy. Then turn **Verify JWT** off in its **Details**: Twilio has no Stockroom sign-in, so the function checks Twilio's signature instead.
+4. **Switch it on for the company.** In the SQL Editor: `select public.support_set_calls('<company id>', true, '+1XXXXXXXXXX');` with the Twilio number.
+5. **Connect the number.** In Stockroom, open **Calls → Set up calling → Connect the number**. This changes only the number's call settings in Twilio, and **Disconnect the number** puts them back.
+
 ## Email blasts
 
 Owners and admins can write one email and send it to many customers at once: **Customers → Email customers**. Pick who gets it (customers with an email address, order portal sign-ups, sellers, or addresses you type), write the subject and message (`{first name}` greets each person by name), add items from inventory with their photo and price and a button (for example your order portal link), then **Preview**, **Send me a test**, and **Send**. Every email ends with your mailing address and an **Unsubscribe** link, as the CAN-SPAM Act asks; people who unsubscribe are skipped on every email after that. **Past emails** shows who each one went to, any that failed and who unsubscribed.

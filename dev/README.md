@@ -22,6 +22,7 @@ node dev/tests/cards.mjs   # product cards for Instagram: from an item and from 
 node dev/tests/item-link.mjs  # an item's order link: copy it, sign up from it, order, approve, invoice
 node dev/tests/payments.mjs  # card payments: connect Stripe (stand-in), pay an invoice on pay.html, webhook and return both record it
 node dev/tests/tiktok.mjs  # TikTok Shop: connect through the stand-in TikTok, sync, fee breakdown
+node dev/tests/calls.mjs   # phone calls: connect the number, call out, answer, voicemail, link a number (stand-in Twilio)
 node dev/tests/stockx.mjs  # StockX: save keys, connect through the stand-in StockX, price lookup, token refresh
 node dev/tests/sell.mjs    # Sell to us: a seller signs up, sends an offer with a photo, accepts a counter
 node dev/tests/sell-review.mjs  # Sell to us in Stockroom: turn it on, counter, Make purchase

@@ -160,6 +160,12 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .tabs svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tabs button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);font-weight:600}
 
+#phoneBox{position:fixed;right:16px;bottom:calc(96px + env(safe-area-inset-bottom,0px));z-index:40;width:min(360px,calc(100% - 32px));background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:14px;box-shadow:0 16px 44px rgba(0,0,0,.65)}
+#phoneBox.ring{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft),0 16px 44px rgba(0,0,0,.65)}
+.pbtop{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.pbwho{display:grid;gap:2px;min-width:0}.pbwho b{font-size:18px;overflow-wrap:anywhere}#callTime{font-variant-numeric:tabular-nums;font-weight:600}
+.pbacts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.pbacts .btn{flex:1}.pbpad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px}
+.callrow{gap:10px;align-items:center}
+@media (min-width:1000px){#phoneBox{bottom:20px;right:20px}}
 .backdrop{position:fixed;inset:0;background:var(--backdrop);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--surface);border:1px solid var(--line);width:100%;max-width:520px;max-height:92%;overflow:auto;border-radius:28px 28px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);animation:up .18s ease-out}
 @keyframes up{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}
@@ -641,6 +647,7 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
   <button role="tab" data-tab="sell" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Sell to us<span class="tcount" hidden></span></button>
   <button role="tab" data-tab="inventory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5v-9Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg>Inventory</button>
   <button role="tab" data-tab="customers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .7 3.5 2.5 3.5 5.7"/></svg>Customers</button>
+  <button role="tab" data-tab="calls" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h4l2 5-2.6 1.6a12 12 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg>Calls<span class="tcount" hidden></span></button>
   <button role="tab" data-tab="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>Orders</button>
   <button role="tab" data-tab="ups" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6Z"/><path d="M8.5 10.5v3a2 2 0 0 0 4 0v-3M14.5 15.5v-5h1.5a1.5 1.5 0 0 1 0 3h-1.5"/></svg>UPS</button>
   <button role="tab" data-tab="sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2Z"/><path d="M9 8h6M9 12h6"/></svg>Sales</button>
@@ -793,7 +800,7 @@ function subscribe(){
   if (state.isAdmin) state.db.collection('vendors').onSnapshot(snap=>{ state.vendors = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.vendors = []; });
   if (state.isAdmin) state.db.collection('purchases').onSnapshot(snap=>{ state.purchases = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.purchases = []; });
   if (state.isAdmin) refreshStockx();
-  refreshUps();
+  refreshUps(); startCalls();
   state.db.doc('settings/ups').onSnapshot(d=>{ state.upsSettings = d.exists ? (d.data()||{}) : {}; }, ()=>{});
   state.db.collection('shipments').onSnapshot(snap=>{ state.shipments = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); if (state.tab==='ups' && host && !document.querySelector('#modalRoot .sheet')) renderList(); }, ()=>{ state.shipments = []; });
   state.db.collection('employees').onSnapshot(snap=>{ state.employees = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.employees = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{ state.loaded.employees = true; });
@@ -2069,6 +2076,261 @@ function openShip(key, preset){
     if (ok){ closeSheet(); toast(inv.no+': '+shipLabel(st.value)); } else btn.disabled = false;
   });
   openSheet('Shipping', form);
+}
+
+/* ---------- phone calls ----------
+   The company's Twilio number, through the calls runtime in js/backend.js (edge function supabase/functions/calls) and
+   Twilio's browser phone (Voice SDK, loaded only when calling is on). Every call is a row in the calls table, which the
+   server writes; the app only adds notes and links numbers to customers. */
+state.callInfo = null; state.calls = []; state.callsView = 'all';
+const PHONE = {device:null, status:'off', msg:'', call:null, dir:'', phone:'', callId:'', live:false, since:0, pad:false, starting:null, timer:null, note:null};
+const VOICE_SDK = 'https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.19.2/dist/twilio.min.js';
+const callsApi = () => window.claude.use('calls');
+const callsOn = () => !!(state.canWrite && state.callInfo && state.callInfo.enabled);
+const callsReady = () => callsOn() && state.callInfo.connected;
+const last10 = v => { const d = String(v||'').replace(/\D/g,''); return d.length>=10 ? d.slice(-10) : ''; };
+// A US or Canadian number as +1…, or '' (the server has the final say on which area codes are allowed).
+const callNumber = v => { let d = String(v||'').replace(/\D/g,''); if (/^\s*\+(?!1)/.test(String(v||''))) return ''; if (d.length===11 && d[0]==='1') d = d.slice(1); return /^[2-9]\d\d[2-9]\d{6}$/.test(d) ? '+1'+d : ''; };
+const showPhone = v => { const m = String(v||'').match(/^\+1(\d{3})(\d{3})(\d{4})$/); return m ? '('+m[1]+') '+m[2]+'-'+m[3] : (v || 'Private number'); };
+const callLen = s => { s = Math.max(0, Math.round(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); };
+// The customer a call belongs to: the one saved on it, else the only customer with that phone number.
+function callCustomer(x){
+  const c = x.customer_id && state.customers.find(y=>y.id===x.customer_id); if (c) return c;
+  const n = last10(x.phone); if (!n) return null;
+  const hit = state.customers.filter(y=>last10(y.phone)===n); return hit.length===1 ? hit[0] : null;
+}
+const callsFor = c => state.calls.filter(x=>{ const y = callCustomer(x); return y && y.id===c.id; });
+const callWho = x => { const c = callCustomer(x); return c ? c.name : x.phone ? showPhone(x.phone) : 'Private number'; };
+const callNew = x => !x.seen_at && (x.status==='missed' || x.status==='voicemail');
+const callsWaiting = () => callsOn() ? state.calls.filter(callNew).length : 0;
+const owedBy = c => round2(allInvoices().filter(v=>v.customerId===c.id).reduce((a,v)=>a+Math.max(0, v.balance||0), 0));
+const CALL_WORDS = {ringing:'Ringing', talking:'On the call', completed:'Answered', voicemail:'Voicemail', missed:'Missed', no_answer:'No answer'};
+const callBadge = x => h('span',{class:'badge '+(x.status==='missed'||x.status==='voicemail' ? 'b-bad' : x.status==='completed' ? 'b-in' : x.status==='no_answer' ? 'b-out' : 'b-q')},
+  x.direction==='out' && x.status==='completed' ? 'Called' : x.status==='no_answer' && x.result==='busy' ? 'Busy' : CALL_WORDS[x.status] || x.status);
+
+const ringHere = () => { try { return localStorage.getItem('stockroom_ring')!=='0'; } catch(e){ return true; } };
+async function startCalls(){
+  if (!state.canWrite) return;
+  try { state.callInfo = await (await callsApi()).status(); } catch(e){ state.callInfo = null; }
+  if (!callsOn()) return;
+  (await callsApi()).onChange(()=>{ clearTimeout(startCalls.t); startCalls.t = setTimeout(loadCalls, 250); });
+  await loadCalls(); renderTab();
+  if (callsReady() && ringHere()) phoneOn();
+}
+async function loadCalls(){
+  try { state.calls = await (await callsApi()).list(); } catch(e){ return; }
+  syncTabCounts();
+  // Never redraw under someone typing.
+  const a = document.activeElement;
+  if (host && (state.tab==='calls' || (state.tab==='customers' && state.openCustomer)) && !document.querySelector('#modalRoot .sheet') && !(a && host.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) renderList();
+}
+function phoneStatus(status, msg){ PHONE.status = status; PHONE.msg = msg||''; const el = document.getElementById('phoneState'); if (el) el.replaceChildren(...phoneStateLine()); }
+function phoneStateLine(){
+  const s = PHONE.status;
+  return [h('span',{class:'badge '+(s==='ready' ? 'b-in' : s==='error' ? 'b-bad' : 'b-q')}, s==='ready' ? 'Ready' : s==='starting' ? 'Connecting…' : s==='error' ? 'Not connected' : 'Not ringing here'),
+    h('span',{class:'hint'}, s==='ready' ? 'Calls ring here while Stockroom is open.' : s==='error' ? PHONE.msg : s==='starting' ? '' : 'Calls ring on your team\'s other computers, then go to voicemail.')];
+}
+// Connects the browser phone. Asked for again while it is starting, everyone waits for the same start.
+function phoneOn(){
+  if (PHONE.device && PHONE.status==='ready') return Promise.resolve(PHONE.device);
+  if (PHONE.starting) return PHONE.starting;
+  phoneStatus('starting');
+  PHONE.starting = (async()=>{
+    if (!window.Twilio || !Twilio.Device) await loadScript(VOICE_SDK);
+    const api = await callsApi();
+    if (PHONE.device){ try { PHONE.device.destroy(); } catch(e){} PHONE.device = null; }
+    const d = new Twilio.Device(await api.token(), {logLevel:'silent', codecPreferences:['opus','pcmu'], closeProtection:'You are on a call. Leave anyway?', tokenRefreshMs:60000});
+    d.on('tokenWillExpire', async()=>{ try { d.updateToken(await api.token()); } catch(e){ phoneStatus('error', 'The phone lost its connection. Reload the page.'); } });
+    d.on('incoming', ringIn);
+    d.on('registered', ()=>phoneStatus('ready'));
+    d.on('unregistered', ()=>{ if (PHONE.device===d) phoneStatus('off'); });
+    d.on('error', e=>{ if (!PHONE.call) phoneStatus('error', phoneMsg(e)); });
+    PHONE.device = d;
+    await d.register(); phoneStatus('ready');
+    return d;
+  })();
+  PHONE.starting.catch(e=>phoneStatus('error', phoneMsg(e))).finally(()=>{ PHONE.starting = null; });
+  return PHONE.starting;
+}
+function phoneOff(){ const d = PHONE.device; PHONE.device = null; if (d) try { d.destroy(); } catch(e){} phoneStatus('off'); }
+function phoneMsg(e){
+  const c = e && e.code, t = String(e && (e.message || e.name) || '');
+  if (c===31401 || c===31402 || c===31208 || /NotAllowed|Permission|UserMedia/i.test(t)) return 'Allow the microphone for this site in your browser, then try again.';
+  if (c===20104 || c===20101) return 'The phone\'s pass ran out. Reload the page.';
+  return t && !/^\w*Error$/.test(t) ? t : 'The phone could not connect. Check your internet and reload.';
+}
+function callEnded(){
+  clearInterval(PHONE.timer); if (PHONE.note) try { PHONE.note.close(); } catch(e){}
+  Object.assign(PHONE, {call:null, live:false, pad:false, callId:'', note:null, timer:null}); drawPhone();
+}
+function wireCall(call){
+  PHONE.call = call;
+  const mine = fn => (...a)=>{ if (PHONE.call===call) fn(...a); };
+  call.on('accept', mine(()=>{ PHONE.live = true; PHONE.since = Date.now(); clearInterval(PHONE.timer); PHONE.timer = setInterval(()=>{ const t = document.getElementById('callTime'); if (t) t.textContent = callLen((Date.now()-PHONE.since)/1000); }, 1000); drawPhone(); }));
+  for (const ev of ['disconnect','cancel','reject']) call.on(ev, mine(callEnded));
+  call.on('error', mine(e=>{ toast(phoneMsg(e)); callEnded(); }));
+}
+function ringIn(call){
+  if (PHONE.call){ call.ignore(); return; }     // already on a call: it keeps ringing for everyone else
+  const from = String(call.parameters && call.parameters.From || '');
+  Object.assign(PHONE, {dir:'in', phone:/^\+\d+$/.test(from) ? from : '', live:false, pad:false, callId:(call.customParameters && call.customParameters.get('callId')) || ''});
+  wireCall(call); drawPhone();
+  if (document.hidden && window.Notification && Notification.permission==='granted') try {
+    PHONE.note = new Notification('Incoming call', {body:callWho({phone:PHONE.phone}), icon:'icons/favicon-32.png'}); PHONE.note.onclick = ()=>window.focus();
+  } catch(e){}
+}
+async function placeCall(raw){
+  const to = callNumber(raw);
+  if (/^\D*911\D*$/.test(String(raw||''))){ toast('Stockroom can\'t call 911. Use a cell phone.'); return; }
+  if (!to){ toast('Enter a 10-digit US or Canadian number.'); return; }
+  if (PHONE.call){ toast('Finish the call you are on first.'); return; }
+  if (!callsReady()){ toast('Calling is not set up yet.'); return; }
+  if (!state.callInfo.myName){ askCallName(()=>placeCall(raw)); return; }
+  Object.assign(PHONE, {dir:'out', phone:to, live:false, pad:false, callId:'', call:{pending:true}}); drawPhone();
+  try {
+    const d = await phoneOn();
+    if (!PHONE.call || !PHONE.call.pending) return;             // hung up while connecting
+    const call = await d.connect({params:{To:to, Company:(await callsApi()).companyId}});
+    if (!PHONE.call || !PHONE.call.pending){ call.disconnect(); return; }
+    wireCall(call); drawPhone();
+  } catch(e){ toast(phoneMsg(e)); callEnded(); }
+}
+// The small phone at the bottom of the screen while it rings or someone is talking. It stays over every tab and sheet.
+function drawPhone(){
+  let box = document.getElementById('phoneBox'); const c = PHONE.call;
+  if (!c){ if (box) box.remove(); return; }
+  if (!box){ box = h('div',{id:'phoneBox',role:'dialog','aria-label':'Phone call'}); document.body.append(box); }
+  const cust = callCustomer({phone:PHONE.phone}), owed = cust ? owedBy(cust) : 0, ringing = PHONE.dir==='in' && !PHONE.live;
+  const btn = (label, cls, fn, extra) => h('button',Object.assign({class:'btn '+cls,type:'button',onclick:fn}, extra), label);
+  const muted = !c.pending && PHONE.live && c.isMuted();
+  box.className = ringing ? 'ring' : '';
+  box.replaceChildren(...[
+    h('div',{class:'pbtop'},
+      h('div',{class:'pbwho'}, h('span',{class:'hint'}, ringing ? 'Incoming call' : PHONE.live ? 'On the call' : 'Calling…'),
+        h('b',{}, cust ? cust.name : PHONE.phone ? showPhone(PHONE.phone) : 'Private number'),
+        h('span',{class:'hint'}, cust ? showPhone(PHONE.phone)+(owed>0.004 ? ' · owes '+money(owed) : '') : 'New number')),
+      PHONE.live ? h('span',{id:'callTime'}, callLen((Date.now()-PHONE.since)/1000)) : null),
+    PHONE.pad && PHONE.live ? h('div',{class:'pbpad'}, ['1','2','3','4','5','6','7','8','9','*','0','#'].map(k=>h('button',{class:'btn',type:'button','aria-label':'Key '+k,onclick:()=>c.sendDigits(k)}, k))) : null,
+    h('div',{class:'pbacts'}, ringing ? [btn('Answer','primary', ()=>{ c.accept(); }), btn('Ignore','', ()=>{ c.ignore(); callEnded(); })]
+      : [PHONE.live ? btn(muted ? 'Unmute' : 'Mute','', ()=>{ c.mute(!c.isMuted()); drawPhone(); }, {'aria-pressed':String(muted)}) : null,
+         PHONE.live ? btn('Keypad','', ()=>{ PHONE.pad = !PHONE.pad; drawPhone(); }, {'aria-pressed':String(PHONE.pad)}) : null,
+         cust ? btn('Customer','', ()=>showCallCustomer(cust)) : null,
+         btn('Hang up','danger', ()=>{ if (c.pending) callEnded(); else c.disconnect(); })])
+  ].filter(Boolean));
+}
+function showCallCustomer(c){ closeSheet(); state.tab = 'customers'; state.cq = c.name; state.ctype = 'all'; state.cbracket = 'all'; state.openCustomer = c.id; renderTab(); window.scrollTo(0,0); }
+function askCallName(then){
+  const inp = h('input',{type:'text',value:state.callInfo.myName||'',autocomplete:'name',maxlength:'60'}), err = h('p',{class:'err'});
+  const save = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+    const n = inp.value.trim(); if (!n){ err.textContent = 'Type your name.'; return; }
+    save.disabled = true;
+    try { await (await callsApi()).setName(n); state.callInfo.myName = n; closeSheet(); if (state.tab==='calls') renderList(); if (then) then(); } catch(e){ err.textContent = e.message; save.disabled = false; }
+  }},'Save');
+  openSheet('Your name on calls', h('div',{}, field('Your name', inp, 'Saved with each call you make or answer, so the team can see who it was.'), err, h('div',{class:'foot'}, save)));
+}
+
+function callRow(x, inCustomer){
+  return h('button',{class:'invrow callrow',type:'button',onclick:()=>openCall(x.id)},
+    h('span',{style:'flex:1;text-align:left'}, inCustomer ? (x.direction==='in' ? 'Called us' : 'We called') : h('b',{}, callWho(x)),
+      h('span',{class:'hint',style:'display:block'}, [fmtDateTime(x.started_at), inCustomer ? null : x.direction==='in' ? 'came in' : 'went out', x.user_name, x.note ? '“'+(x.note.length>60 ? x.note.slice(0,60)+'…' : x.note)+'”' : ''].filter(Boolean).join(' · '))),
+    callNew(x) ? h('span',{class:'tbadge'},'New') : null, callBadge(x),
+    h('b',{}, x.status==='completed' ? callLen(x.seconds) : x.status==='voicemail' ? callLen(x.recording_seconds) : ''));
+}
+function callsSection(c){
+  if (!callsOn()) return null;
+  const list = callsFor(c);
+  return [h('div',{class:'hh'}, 'Calls ('+list.length+')'), list.length ? list.slice(0,20).map(x=>callRow(x, true)) : h('div',{class:'meta'},'No calls yet.')];
+}
+function openCall(id){
+  const x = state.calls.find(y=>y.id===id); if (!x) return;
+  const c = callCustomer(x), wasNew = callNew(x);
+  if (wasNew){ x.seen_at = nowIso(); syncTabCounts(); callsApi().then(a=>a.seen(id)).catch(()=>{}); }
+  const line = (l,v) => v ? h('div',{class:'inv',style:'display:flex;justify-content:space-between;gap:12px;padding:4px 0'}, h('span',{class:'hint'}, l), h('span',{style:'text-align:right'}, v)) : null;
+  const err = h('p',{class:'err'});
+  let vm = null;
+  if (x.status==='voicemail'){
+    const play = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+      play.disabled = true; play.textContent = 'Loading…';
+      try { const a = h('audio',{controls:true,src:await (await callsApi()).voicemail(id),style:'width:100%'}); play.replaceWith(a); a.play().catch(()=>{}); }
+      catch(e){ err.textContent = e.message; play.disabled = false; play.textContent = 'Play voicemail'; }
+    }},'Play voicemail');
+    vm = h('div',{style:'margin:10px 0'}, play);
+  }
+  const note = h('textarea',{rows:'3',maxlength:'2000',placeholder:'What was it about?'}); note.value = x.note||'';
+  const save = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+    save.disabled = true;
+    try { await (await callsApi()).note(id, note.value); x.note = note.value.trim(); closeSheet(); toast('Note saved'); renderList(); } catch(e){ err.textContent = e.message; save.disabled = false; }
+  }},'Save note');
+  let pick = null;
+  if (x.phone && !(c && x.customer_id===c.id && last10(c.phone)===last10(x.phone))){
+    const same = last10(x.phone), custs = state.customers.slice().sort((a,b)=>(last10(b.phone)===same)-(last10(a.phone)===same) || String(a.name||'').localeCompare(String(b.name||'')));
+    const sel = h('select',{}, h('option',{value:''},'Pick a customer'), custs.map(y=>h('option',{value:y.id}, y.name+(last10(y.phone)===same ? ' (same number)' : '')))); if (c) sel.value = c.id;
+    const go = h('button',{class:'btn',type:'button',onclick:async()=>{
+      if (!sel.value){ err.textContent = 'Pick a customer first.'; return; }
+      go.disabled = true;
+      try {
+        const y = state.customers.find(z=>z.id===sel.value);
+        await (await callsApi()).link(x.phone, sel.value);
+        if (y && !y.phone) await write(()=>state.db.doc('customers/'+y.id).update({phone:showPhone(x.phone), updatedAt:nowIso()}));
+        await loadCalls(); toast('Calls from '+showPhone(x.phone)+' are on '+(y ? y.name : 'that customer')+'\'s page'); openCall(id);
+      } catch(e){ err.textContent = e.message; go.disabled = false; }
+    }},'Link');
+    pick = h('div',{class:'paybox',style:'margin:12px 0'}, field('Whose number is this?', sel, 'Every call with this number, earlier ones too, goes on their page.'), go);
+  }
+  openSheet(callWho(x), h('div',{},
+    h('div',{style:'display:flex;gap:8px;align-items:center;margin-bottom:8px'}, callBadge(x), h('span',{class:'hint'}, x.direction==='in' ? 'They called us' : 'We called them')),
+    line('Number', showPhone(x.phone)), line('When', fmtDateTime(x.started_at)), line(x.direction==='in' ? 'Answered by' : 'Called by', x.user_name),
+    x.status==='completed' ? line('Length', callLen(x.seconds)) : null, x.status==='voicemail' ? line('Voicemail', callLen(x.recording_seconds)) : null,
+    vm, pick, field('Note', note, x.note_by ? 'Last changed by '+x.note_by : ''), err,
+    h('div',{class:'foot'}, callsReady() && callNumber(x.phone) ? h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); placeCall(x.phone); }},'Call back') : null,
+      c ? h('button',{class:'btn',type:'button',onclick:()=>showCallCustomer(c)},'Customer') : null, save)), {noFocus:true});
+}
+function renderCallsTab(){
+  const info = state.callInfo;
+  if (!info.connected){
+    host.append(h('div',{class:'row wide'}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Calling is not connected yet'),
+      h('p',{class:'hint',style:'margin:0 0 10px'}, state.isAdmin ? 'Connect '+showPhone(info.number)+' so calls ring in Stockroom.' : 'Ask the owner to connect the phone number.'),
+      state.isAdmin ? h('button',{class:'btn primary',type:'button',onclick:()=>openCallSettings()},'Set up calling') : null));
+  } else {
+    const num = h('input',{class:'search',type:'tel',inputmode:'tel',placeholder:'Name or phone number','aria-label':'Name or phone number to call',autocomplete:'off'});
+    const hits = h('div',{});
+    const find = ()=>{ const q = num.value.trim().toLowerCase(), d = q.replace(/\D/g,'');
+      hits.replaceChildren(...(q.length<2 || callNumber(q) ? [] : state.customers.filter(c=>callNumber(c.phone) && (String(c.name||'').toLowerCase().includes(q) || (d.length>=3 && String(c.phone).replace(/\D/g,'').includes(d)))).slice(0,6)
+        .map(c=>h('button',{class:'invrow',type:'button',onclick:()=>placeCall(c.phone)}, h('span',{style:'flex:1;text-align:left'}, c.name), h('b',{}, showPhone(callNumber(c.phone))))))); };
+    num.addEventListener('input', find); num.addEventListener('keydown', e=>{ if (e.key==='Enter') placeCall(num.value); });
+    const ring = h('input',{type:'checkbox'}); ring.checked = ringHere();
+    ring.addEventListener('change', ()=>{ try { localStorage.setItem('stockroom_ring', ring.checked ? '1' : '0'); } catch(e){}
+      if (ring.checked){ phoneOn().catch(()=>{}); if (window.Notification && Notification.permission==='default') Notification.requestPermission().catch(()=>{}); } else if (!PHONE.call) phoneOff(); });
+    host.append(h('div',{class:'row wide'},
+      h('div',{class:'hh',style:'margin:0 0 8px'}, 'Call from '+showPhone(info.number)),
+      h('div',{class:'searchrow'}, num, h('button',{class:'btn primary',type:'button',onclick:()=>placeCall(num.value)},'Call')), hits,
+      h('label',{class:'chk'}, ring, h('span',{},'Ring on this device')),
+      h('div',{id:'phoneState',style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, phoneStateLine()),
+      h('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px'},
+        h('button',{class:'btn',type:'button',onclick:()=>askCallName()}, info.myName ? 'You are '+info.myName : 'Add your name'),
+        state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openCallSettings()},'Calling settings') : null)));
+  }
+  const VIEWS = [['all','All',()=>true],['missed','Missed',x=>x.status==='missed'],['voicemail','Voicemail',x=>x.status==='voicemail'],['in','Came in',x=>x.direction==='in'],['out','Went out',x=>x.direction==='out']];
+  host.append(h('div',{class:'chips',style:'margin-top:14px'}, VIEWS.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.callsView===k),onclick:()=>{ state.callsView = k; renderList(); }}, l))));
+  const list = state.calls.filter(VIEWS.find(v=>v[0]===state.callsView)[2]);
+  host.append(list.length ? h('div',{class:'row wide'}, list.slice(0,200).map(x=>callRow(x))) : h('p',{class:'empty'}, state.callsView==='all' ? 'No calls yet.' : 'Nothing here.'));
+}
+function openCallSettings(back){
+  const info = state.callInfo, box = h('div',{}, h('p',{class:'hint'},'Checking…')), msg = h('p',{class:'err'});
+  const greet = h('textarea',{rows:'3',maxlength:'500',placeholder:'You\'ve reached '+BRAND()+'. Please leave your name and message, and we\'ll call you back.'}); greet.value = info.greeting||'';
+  const again = async()=>{ state.callInfo = await (await callsApi()).status(); openCallSettings(back); if (state.tab==='calls') renderList(); };
+  const act = (label, cls, fn) => { const b = h('button',{class:'btn '+cls,type:'button',onclick:async()=>{ b.disabled = true; msg.textContent = ''; try { await fn(); } catch(e){ msg.textContent = e.message; b.disabled = false; } }}, label); return b; };
+  openSheet('Calling settings', h('div',{}, box, msg,
+    field('Voicemail greeting', greet, 'Read out when nobody answers. Leave it empty for the usual one.'),
+    act('Save greeting','', async()=>{ await (await callsApi()).setGreeting(greet.value); info.greeting = greet.value.trim(); toast('Greeting saved'); closeSheet(); }),
+    back ? h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:back},'Back')) : null), {noFocus:true});
+  callsApi().then(a=>a.check()).then(r=>{
+    box.replaceChildren(h('div',{style:'font-weight:600'}, info.connected ? showPhone(info.number)+' rings in Stockroom' : r.missing.length ? 'Twilio keys are missing' : 'Ready to connect '+showPhone(info.number)),
+      r.missing.length ? h('p',{class:'hint'},'Add these in Supabase, under Edge Functions → Secrets: '+r.missing.join(', '))
+        : info.connected ? h('p',{class:'hint'},'Disconnecting gives the number back its earlier call settings. Texting settings are never changed.') : h('p',{class:'hint'},'Calls to the number will ring in Stockroom instead of wherever they go now. Texting settings are not changed.'),
+      r.missing.length ? null : info.connected ? act('Disconnect the number','danger', async()=>{ if (!window.confirm('Stop calls to this number from ringing in Stockroom?')) throw new Error(''); await (await callsApi()).disconnect(); phoneOff(); await again(); })
+        : act('Connect the number','primary', async()=>{ await (await callsApi()).connect(); await again(); if (ringHere()) phoneOn().catch(()=>{}); }));
+  }).catch(e=>{ box.replaceChildren(h('p',{class:'err'}, e.message)); });
 }
 
 /* ---------- UPS labels and tracking ---------- */
@@ -6389,6 +6651,7 @@ function openExport(){
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('customers-'+day+'.csv',[['Name','Type','Size','Handle','Phone','Email','Addresses','Notes','Added']].concat(state.customers.map(c=>[c.name,ctypeLabel(c.type),c.bracket,c.handle,c.phone,c.email,addrList(c).map(a=>(a.label?a.label+': ':'')+a.text.replace(/\n/g,', ')).join(' | '),c.notes,c.createdAt])))},'Customers'),
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openExport())},'StockX settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openExport())},'UPS shipping settings') : null,
+      state.isAdmin && callsOn() ? h('button',{class:'btn',type:'button',onclick:()=>openCallSettings(()=>openExport())},'Calling settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openEmailSettings(()=>openExport())},'Email settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openCardPaySetup(()=>openExport())}, cardPayOn() ? 'Card payments (Stripe): on' : 'Card payments (Stripe)') : null,
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('sales-'+day+'.csv',[['Date','Invoice','SKU','Item','Quantity','Unit price','Total','Customer','Note']].concat(state.sales.map(s=>[s.at,s.invoiceNo||'',s.sku,s.name,s.qty,s.unitPrice,s.total,s.customerName,s.note])))},'Sales'))), {noFocus:true});
@@ -6823,6 +7086,7 @@ function renderCustomers(){
         addrs.length ? h('div',{},
           h('div',{class:'hh'}, addrs.length===1 ? 'Address' : 'Addresses'),
           addrs.map(a=>h('div',{class:'aitem'}, a.label ? h('div',{class:'al'}, a.label) : null, h('div',{class:'addr'}, a.text)))) : null,
+        callsSection(c),
         h('div',{class:'hh'}, 'Invoices ('+invs.length+')'),
         invs.length ? invs.map(v=>h('button',{class:'invrow',type:'button',onclick:()=>openInvoice(v.key)}, h('span',{}, invNumber(v.key)+' · '+fmtDate(v.at)), statusBadge(payInfo(v.key, invTotalOf(v.key)).status), h('b',{}, money(invTotal(v.key, v.total))))) : h('div',{class:'meta'},'No invoices yet.'),
         h('div',{class:'hh'}, 'Purchases ('+orders.length+')'),
@@ -6836,6 +7100,7 @@ function renderCustomers(){
         }) : h('div',{class:'meta'},'No purchases yet.'),
         h('div',{class:'acts'},
           h('button',{class:'btn primary',type:'button',onclick:()=>startInvoice(c.id)},'New invoice'),
+          callsReady() && callNumber(c.phone) ? h('button',{class:'btn',type:'button',onclick:()=>placeCall(c.phone)},'Call') : null,
           h('button',{class:'btn',type:'button',onclick:()=>openStatement(c)},'Statement'),
           h('button',{class:'btn',type:'button',onclick:()=>openCustomerForm(c)},'Edit'),
           h('button',{class:'btn danger',type:'button',onclick:()=>confirmSheet('Delete customer','Delete '+c.name+'? Their past sales stay in your sales history.','Delete customer',()=>write(async()=>{ await state.db.doc('customers/'+c.id).delete(); state.openCustomer = null; }))},'Delete'))) : null);
@@ -6947,6 +7212,7 @@ function renderList(){
   else if (state.tab==='reports') renderReports();
   else if (state.tab==='purchases') renderPurchasing();
   else if (state.tab==='ups') renderUpsTab();
+  else if (state.tab==='calls') renderCallsTab();
   else if (state.tab==='portal') renderPortal();
   else if (state.tab==='sell') renderSellOffers();
   else if (state.tab==='accountant') renderAccountantTab();
@@ -6956,13 +7222,15 @@ function renderList(){
 function renderTab(){
   if (!state.isAdmin && ['reports','purchases','accountant','portal','sell'].includes(state.tab)) state.tab = 'inventory';
   if (state.tab==='ups' && !state.canWrite) state.tab = 'orders';
+  if (state.tab==='calls' && !callsOn()) state.tab = 'customers';
   /* Order portal and Sell to us are tabs of their own (in the sidebar on desktop, under More on phones) */
   if (state.tab==='reports' && state.rview==='portal'){ state.tab = 'portal'; state.rview = 'sales'; }
   if (state.tab==='purchases' && state.pview==='sell'){ state.tab = 'sell'; state.pview = 'list'; }
   if (state.tab==='accountant' && state.tiktokOn===false) state.tab = 'reports';
-  const more = $('#moreTab'); more.hidden = !state.isAdmin; more.setAttribute('aria-selected', String(['portal','sell','purchases','ups','accountant','reports'].includes(state.tab)));
+  const more = $('#moreTab'); more.hidden = !state.isAdmin && !callsOn(); more.setAttribute('aria-selected', String(['calls','portal','sell','purchases','ups','accountant','reports'].includes(state.tab)));
   document.querySelectorAll('.tabs button[data-tab]').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (['reports','purchases','portal','sell'].includes(b.dataset.tab)) b.hidden = !state.isAdmin;
     if (b.dataset.tab==='accountant') b.hidden = !(state.isAdmin && state.tiktokOn);
+    if (b.dataset.tab==='calls') b.hidden = !callsOn();
     if (b.dataset.tab==='ups') b.hidden = !state.canWrite; });
   const view = $('#view'); view.replaceChildren();
   if (state.tab==='inventory'){
@@ -6986,14 +7254,14 @@ function renderTab(){
   renderList(); mountCartChrome(); syncTabCounts();
 }
 function syncTabCounts(){
-  [['portal', portalWaiting()], ['sell', sellWaiting()]].forEach(([t,n])=>{ const c = document.querySelector('.tabs [data-tab="'+t+'"] .tcount'); if (c){ c.textContent = String(n); c.hidden = !n; } });
-  const m = document.querySelector('#moreTab .tcount'), n = portalWaiting() + sellWaiting();
+  [['portal', portalWaiting()], ['sell', sellWaiting()], ['calls', callsWaiting()]].forEach(([t,n])=>{ const c = document.querySelector('.tabs [data-tab="'+t+'"] .tcount'); if (c){ c.textContent = String(n); c.hidden = !n; } });
+  const m = document.querySelector('#moreTab .tcount'), n = portalWaiting() + sellWaiting() + callsWaiting();
   if (m){ m.textContent = String(n); m.hidden = !n; }
 }
 /* phones: the bottom bar keeps the everyday tabs; More opens the rest */
-const MORE_TABS = ['portal','sell','purchases','ups','accountant','reports'];
+const MORE_TABS = ['calls','portal','sell','purchases','ups','accountant','reports'];
 function openMore(){
-  const counts = {portal:portalWaiting(), sell:sellWaiting()};
+  const counts = {portal:portalWaiting(), sell:sellWaiting(), calls:callsWaiting()};
   const list = MORE_TABS.map(t=>document.querySelector('.tabs [data-tab="'+t+'"]')).filter(b=>b && !b.hidden).map(b=>{
     const t = b.dataset.tab, label = t==='accountant' ? 'Accountant' : b.textContent.replace(/\d+$/,'').trim();
     return h('button',{class:'att billrow',type:'button','aria-current':t===state.tab ? 'page' : null,onclick:()=>{ closeSheet(); state.tab = t; renderTab(); window.scrollTo(0,0); }},

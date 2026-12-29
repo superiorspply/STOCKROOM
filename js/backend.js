@@ -170,8 +170,10 @@ function makeDb(cid){
         else if (p.data == null) refetchDoc(p.coll, p.id);
         else apply(p.coll, p.id, p.data);
       })
+      .on('broadcast', {event:'calls'}, () => window.dispatchEvent(new Event('stockroom:calls')))
       .subscribe(status => {
         if (status === 'SUBSCRIBED'){
+          if (everSubscribed) window.dispatchEvent(new Event('stockroom:calls'));
           // After a reconnect, reload everything so changes made while offline are not missed.
           if (everSubscribed) loadAll().catch(()=>{});
           everSubscribed = true;
@@ -492,6 +494,53 @@ const runtime = {
       // {status, code, delivered, eta, delivered_at, activity:[{date, time, status, place}]}
       track: tracking => call({action:'track', tracking}),
       async disconnect(){ const {error} = await sb.rpc('ups_disconnect', {cid:S.company.id}); if (error) throw fail(error); }
+    };
+  },
+  calls(){
+    // Phone calls go through Twilio with the calls edge function, which holds the keys (Supabase secrets) and gives the
+    // browser phone a pass that lasts an hour. The calls themselves are rows in the calls table.
+    // Errors are Error(message) with .code ('not_setup', 'secrets', 'off', 'auth', 'number', 'twilio', ...).
+    const call = async body => {
+      const {data, error} = await sb.functions.invoke('calls', {body:Object.assign({company_id:S.company.id}, body)});
+      if (error){
+        let j = {};
+        try { j = await error.context.json(); } catch(e){}
+        const err = new Error(j.error || (/Failed to send|fetch/i.test(error.message) ? 'Calling is not set up yet, or you are offline.' : error.message));
+        err.code = j.code || ''; throw err;
+      }
+      return data;
+    };
+    const rpc = async (fn, args) => {
+      const {data, error} = await sb.rpc(fn, args);
+      if (error){ const e = new Error(error.message); e.code = error.code || ''; throw e; }
+      return data;
+    };
+    return {
+      async status(){
+        const r = (await rpc('call_status', {cid:S.company.id}) || [])[0] || {};
+        return {enabled:!!r.enabled, connected:!!r.connected, number:r.number || '', greeting:r.greeting || '', myName:r.my_name || ''};
+      },
+      // The newest 1,000 calls.
+      async list(){
+        const {data, error} = await sb.from('calls').select('id, call_sid, direction, phone, customer_id, user_id, user_name, started_at, answered_at, seconds, status, result, recording_seconds, note, note_by, seen_at')
+          .eq('company_id', S.company.id).order('started_at', {ascending:false}).limit(1000);
+        if (error) throw new Error(error.message);
+        return data;
+      },
+      onChange: fn => window.addEventListener('stockroom:calls', fn),
+      token: async () => (await call({action:'token'})).token,
+      setName: name => rpc('call_set_name', {cid:S.company.id, my_name:name}),
+      setGreeting: words => rpc('call_set_greeting', {cid:S.company.id, words}),
+      note: (id, words) => rpc('call_note', {call:id, words}),
+      seen: id => rpc('call_seen', {call:id}),
+      link: (phone, customer) => rpc('call_link', {cid:S.company.id, phone_number:phone, customer}),
+      // The voicemail's sound as a blob: address for an <audio>.
+      async voicemail(id){ const b = await call({action:'voicemail', id}); return URL.createObjectURL(new Blob([b], {type:'audio/mpeg'})); },
+      // Owners and admins: which Supabase secrets are missing, connecting the number, and giving it back.
+      check: () => call({action:'check'}),
+      connect: () => call({action:'setup'}),
+      disconnect: () => call({action:'disconnect'}),
+      get companyId(){ return S.company.id; }
     };
   },
   email(){

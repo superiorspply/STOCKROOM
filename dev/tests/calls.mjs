@@ -54,7 +54,8 @@ try {
   await P.reload(); await P.locator('#status.live').waitFor({timeout:10000});
   const sheet = P.locator('.sheet').last(), box = P.locator('#phoneBox');
 
-  // Connect the number.
+  // Connect the number. (The texting test may have run before, so only what is asked from here on counts.)
+  const before = (await mock('/state')).log.length;
   await P.locator('.tabs [data-tab="calls"]').waitFor();
   await goTab(P, /^Calls/);
   await P.getByRole('button', {name:'Set up calling'}).click();
@@ -62,7 +63,7 @@ try {
   await sheet.getByText('(862) 555-0100 rings in Stockroom').waitFor({timeout:15000});
   const st = await mock('/state');
   check(st.number.voice_url === FN + '?hook=in' && st.number.status_callback === FN + '?hook=end' && st.app.VoiceUrl === FN + '?hook=out', 'the number and the app point at Stockroom');
-  check(st.number.sms_url === 'https://texts.example/inbox' && !st.log.some(l => Object.keys(l.form).some(k => /sms|message/i.test(k))), 'texting settings are never touched');
+  check(st.number.sms_url === 'https://texts.example/inbox' && !st.log.slice(before).some(l => Object.keys(l.form).some(k => /sms|message/i.test(k))), 'texting settings are never touched');
   await sheet.getByRole('button', {name:'Close'}).click();
   await P.locator('#phoneState').getByText('Ready').waitFor({timeout:8000});
   check(true, 'the phone is ready');

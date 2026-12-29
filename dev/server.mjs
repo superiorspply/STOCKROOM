@@ -209,15 +209,18 @@ async function mockUps(req, res, url){
   return bad('404', 'Not found', 404);
 }
 
-/* ---------- a stand-in Twilio (supabase/functions/calls) ---------- */
+/* ---------- a stand-in Twilio (supabase/functions/calls and texts) ---------- */
 // The account has one number, TW.number, with a texting webhook that must never change. Requests to the function are
 // signed like Twilio's. The browser phone (Voice SDK) is faked in dev/tests/calls.mjs, which uses:
 //   POST /mock-twilio/connect {token, params}: an employee calls out (checks the pass, asks the function what to do)
 //   POST /mock-twilio/incoming {from}: a customer calls in; answers with the call's id and the TwiML
 //   POST /mock-twilio/hook {url, params, forge}: any later notice from Twilio (forge signs it wrongly)
-//   GET /mock-twilio/state: the number, the TwiML app and every REST request
+//   POST /mock-twilio/text {from, body, photo, sid, forge}: a customer texts the number (delivered where Twilio would deliver it)
+//   POST /mock-twilio/texting {reject, down}: how the next texts sent are answered (an error code, or no answer)
+//   GET /mock-twilio/state: the texts sent, the Messaging Service, the number, the TwiML app and every REST request
 const TW = {sid:'AC' + 'a'.repeat(32), auth:'twilio-auth-token', key:'SK' + 'b'.repeat(32), secret:'twilio-key-secret', number:'+18625550100', n:0, app:null, log:[],
-  pn:{sid:'PN' + 'c'.repeat(32), phone_number:'+18625550100', capabilities:{voice:true, SMS:true}, voice_url:'https://demo.twilio.com/welcome/voice/', voice_method:'POST', voice_application_sid:'', status_callback:'', status_callback_method:'POST', sms_url:'https://texts.example/inbox'}};
+  pn:{sid:'PN' + 'c'.repeat(32), phone_number:'+18625550100', capabilities:{voice:true, SMS:true}, voice_url:'https://demo.twilio.com/welcome/voice/', voice_method:'POST', voice_application_sid:'', status_callback:'', status_callback_method:'POST', sms_url:'https://texts.example/inbox', sms_method:'POST', sms_fallback_url:'', sms_application_sid:''},
+  mg:{sid:'MG' + 'e'.repeat(32), friendly_name:'A2P', inbound_request_url:'https://texts.example/service', inbound_method:'POST', fallback_url:null, use_inbound_webhook_on_number:false}, campaign:'IN_PROGRESS', sent:[], reject:0, down:false};
 async function twilioHook(target, params, forge){
   const form = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]));
   const text = target + Object.keys(form).sort().map(k => k + form[k]).join('');
@@ -226,7 +229,13 @@ async function twilioHook(target, params, forge){
 }
 async function mockTwilio(req, res, url){
   const p = url.pathname.replace('/mock-twilio', ''), raw = req.method === 'POST' ? (await readBody(req)).toString() : '';
-  if (p === '/state') return send(res, 200, {number:TW.pn, app:TW.app, log:TW.log});
+  if (p === '/state') return send(res, 200, {number:TW.pn, app:TW.app, log:TW.log, service:TW.mg, sent:TW.sent});
+  if (p === '/texting'){ const b = JSON.parse(raw); TW.reject = b.reject || 0; TW.down = !!b.down; if (b.campaign) TW.campaign = b.campaign; return send(res, 200, {}); }
+  if (p === '/text'){
+    const b = JSON.parse(raw), sid = b.sid || (b.photo ? 'MM' : 'SM') + String(++TW.n).padStart(32, '0'), to = TW.mg.use_inbound_webhook_on_number ? TW.pn.sms_url : TW.mg.inbound_request_url;
+    return send(res, 200, {sid, ...(await twilioHook(to, {MessageSid:sid, SmsSid:sid, AccountSid:TW.sid, From:b.from, To:TW.number, Body:b.body || '', NumMedia:b.photo ? 1 : 0,
+      ...(b.photo ? {MediaContentType0:'image/png', MediaUrl0:'https://api.twilio.com/2010-04-01/Accounts/' + TW.sid + '/Messages/' + sid + '/Media/ME' + 'f'.repeat(32)} : {})}, b.forge))});
+  }
   if (p === '/hook'){ const b = JSON.parse(raw); return send(res, 200, await twilioHook(b.url, b.params, b.forge)); }
   if (p === '/incoming'){
     const sid = 'CA' + String(++TW.n).padStart(32, '0');
@@ -240,6 +249,16 @@ async function mockTwilio(req, res, url){
     const sid = 'CA' + String(++TW.n).padStart(32, '0');
     return send(res, 200, {sid, identity:t.grants.identity, ...(await twilioHook(TW.app.VoiceUrl, {...b.params, CallSid:sid, AccountSid:TW.sid, From:'client:' + t.grants.identity, Direction:'inbound'}))});
   }
+  if (p.startsWith('/messaging/v1/Services')){
+    if (Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString() !== TW.key + ':' + TW.secret) return send(res, 401, {message:'Authenticate'});
+    const sub = p.slice('/messaging/v1/Services'.length);
+    if (!sub) return send(res, 200, {services:[{sid:'MG' + '0'.repeat(32), friendly_name:'Other'}, TW.mg]});
+    if (sub.endsWith('/PhoneNumbers')) return send(res, 200, {phone_numbers:sub.includes(TW.mg.sid) ? [{sid:TW.pn.sid, phone_number:TW.number}] : []});
+    if (sub.endsWith('/Compliance/Usa2p')) return send(res, 200, {compliance:[{campaign_status:TW.campaign}]});
+    const f = Object.fromEntries(new URLSearchParams(raw)); TW.log.push({method:req.method, path:p, form:f});
+    for (const [k, v] of Object.entries(f)) TW.mg[k.replace(/(?!^)([A-Z])/g, '_$1').toLowerCase()] = v === 'true' ? true : v === 'false' ? false : v;
+    return send(res, 200, TW.mg);
+  }
   const m = p.match(/^\/2010-04-01\/Accounts\/([^/.]+)(.*)$/); if (!m) return send(res, 404, {message:'not found'});
   const who = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString(), form = Object.fromEntries(new URLSearchParams(raw));
   if (m[1] !== TW.sid || ![TW.sid + ':' + TW.auth, TW.key + ':' + TW.secret].includes(who)) return send(res, 401, {message:'Authenticate'});
@@ -249,6 +268,13 @@ async function mockTwilio(req, res, url){
   if (m[2] === '/IncomingPhoneNumbers/' + TW.pn.sid + '.json'){ for (const [k, v] of Object.entries(form)) TW.pn[k.replace(/(?!^)([A-Z])/g, '_$1').toLowerCase()] = v; return send(res, 200, TW.pn); }
   if (m[2] === '/Applications.json'){ TW.app = {sid:'AP' + 'd'.repeat(32), ...form}; return send(res, 201, TW.app); }
   if (TW.app && m[2] === '/Applications/' + TW.app.sid + '.json'){ Object.assign(TW.app, form); return send(res, 200, TW.app); }
+  if (m[2] === '/Messages.json'){
+    if (TW.down) return send(res, 503, {message:'try later'});
+    if (TW.reject) return send(res, 400, {code:TW.reject, message:'refused'});
+    const sid = 'SM' + String(++TW.n).padStart(32, '0'); TW.sent.push({sid, ...form});
+    return send(res, 201, {sid, status:'accepted', error_code:null});
+  }
+  if (/^\/Messages\/MM[0-9a-f]+\/Media\/ME/.test(m[2])){ res.writeHead(200, {'content-type':'image/png'}); return res.end(fs.readFileSync(path.join(ROOT, 'icons/favicon-32.png'))); }
   if (m[2].startsWith('/Recordings/')){ res.writeHead(200, {'content-type':'audio/mpeg'}); return res.end(Buffer.from('ID3-mock-voicemail')); }
   return send(res, 404, {message:'not found'});
 }

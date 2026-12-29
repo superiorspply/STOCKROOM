@@ -2,12 +2,11 @@
 // approves them, the customer orders, and the owner turns the order into an invoice that the customer then sees.
 // Run against the local server (node dev/server.mjs): node dev/tests/portal.mjs
 import {browser, context, page, SITE} from './helpers.mjs';
-import path from 'node:path';
-import fs from 'node:fs';
-const SHOTS = process.argv[2] || process.env.SHOTS || '';
-if (SHOTS) fs.mkdirSync(SHOTS, {recursive:true});
+import {execFileSync} from 'node:child_process';
 
-const results = [], errs = [];
+const SHOTS = process.env.SHOTS, results = [], errs = [];
+const sql = q => execFileSync('su', ['postgres', '-c', 'psql -q -X -v ON_ERROR_STOP=1 -tA -d ' + (process.env.DEV_DB || 'stockroom_dev')], {input:q, encoding:'utf8'}).trim();
+const WORDS = 'I agree to receive text messages from SOLESPPLY CORP about my orders, questions, new stock and deals. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.';
 const check = (ok, msg) => { results.push((ok ? 'PASS ' : 'FAIL ') + msg); };
 const run = Date.now().toString(36), key = 'shop-' + run;
 const b = await browser();
@@ -35,6 +34,13 @@ try {
   const url = await P.locator('.hint', {hasText:'order.html?shop='}).first().textContent();
   check(url.includes('order.html?shop=' + key), 'owner turns on the order page and gets its link');
 
+  // Texts are offered only once support sets the business's legal name.
+  const X = await page(await context(b), errs);
+  await X.goto(SITE + 'order.html?shop=' + key);
+  await X.getByRole('heading', {name:'Wholesale account'}).waitFor({timeout:10000});
+  check(await X.locator('.smsok').count() === 0 && !(await X.locator('body').textContent()).includes('SOLESPPLY'), 'another business\'s portal has no text messages box');
+  sql(`update public.portal_settings set sms_business = 'SOLESPPLY CORP' where portal_key = '${key}'`);
+
   // A wholesale customer opens the link and signs up.
   const cctx = await context(b), C = await page(cctx, errs);
   await C.goto(SITE + 'order.html?shop=' + key);
@@ -48,10 +54,9 @@ try {
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your phone number.').waitFor({timeout:5000}); check(true, 'sign-up asks for a phone number');
   await C.getByLabel('Phone').fill('(908) 555-0142');
-  const texts = C.getByLabel('OK to text me offers');
-  check(!(await texts.isChecked()) && /Optional\..*marketing texts.*Reply STOP/.test(await C.locator('.textok p').textContent()), 'the text offers box starts empty and says what it means');
-  await texts.check();
-  if (SHOTS) await C.locator('.textok').screenshot({path:path.join(SHOTS, 'order-signup.png')});
+  const agree = C.getByRole('checkbox', {name:WORDS, exact:true});
+  check(!(await agree.isChecked()), 'the text messages box has the exact wording and starts empty');
+  check((await C.locator('.smsok a').evaluateAll(l => l.map(a => a.getAttribute('href')))).join() === 'privacy.html,terms.html', 'the Privacy Policy and Terms are linked by the box');
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your full shipping address.').waitFor({timeout:5000}); check(true, 'sign-up asks for a shipping address');
   await C.getByPlaceholder('Street address, suite or unit').fill('12 Market St'); await C.getByPlaceholder('City').fill('Hackettstown');
@@ -60,6 +65,28 @@ try {
   await C.getByText('waiting for approval').waitFor({timeout:10000});
   check(await C.getByText('Come back in about an hour').isVisible(), 'the waiting screen says to come back');
   check(true, 'a customer signs up and waits for approval');
+  check((await C.locator('.smscard').textContent()).includes('Text messages: Off'), 'signing up without ticking the box works and saves no');
+
+  // Someone who agrees, has to confirm their email first, and comes back on another device.
+  const D = await page(await context(b, {viewport:{width:390, height:844}, deviceScaleFactor:2, isMobile:true}), errs), mail = `confirm-${run}@shop.test`;
+  await D.goto(SITE + 'order.html?shop=' + key);
+  await D.getByLabel('Your name').fill('Casey Lane'); await D.getByLabel('Shop or business').fill('Lane Toys');
+  await D.getByLabel('What kind of business are you?').selectOption({label:'Retail store'}); await D.getByLabel('Phone').fill('(908) 555-0177');
+  await D.getByPlaceholder('Street address, suite or unit').fill('5 Elm St'); await D.getByPlaceholder('City').fill('Dover');
+  await D.getByPlaceholder('State').fill('NJ'); await D.getByPlaceholder('ZIP').fill('07801');
+  await D.getByLabel('Email').fill(mail); await D.getByLabel(/password/i).fill('correct-horse-9');
+  if (SHOTS){ await D.addStyleTag({content:'header.top{position:static!important}'}); await D.screenshot({path:SHOTS + '/signup.png', fullPage:true}); }
+  await D.getByRole('checkbox', {name:WORDS}).check();
+  await D.getByRole('button', {name:'Create account'}).click();
+  await D.getByText('Check your email to confirm').waitFor({timeout:10000});
+  const E = await page(await context(b), errs);
+  await E.goto(SITE + 'order.html?shop=' + key);
+  await E.getByRole('tab', {name:'Sign in'}).click();
+  await E.getByLabel('Email').fill(mail); await E.getByLabel(/password/i).fill('correct-horse-9');
+  await E.getByRole('button', {name:'Sign in', exact:true}).click();
+  await E.getByText('waiting for approval').waitFor({timeout:10000});
+  const row = sql(`select sms_ok, sms_at between now() - interval '1 minute' and now(), sms_wording from public.portal_accounts where email = '${mail}'`);
+  check(row === 't|t|' + WORDS, 'agreeing survives confirming the email on another device, with the time and exact wording (' + row.slice(0, 30) + ')');
   const peek = await C.evaluate(async () => {
     const c = window.STOCKROOM_CONFIG, sb = window.supabase.createClient(c.supabaseUrl, c.supabaseAnonKey);
     const r = await sb.rpc('portal_catalog', {key:new URLSearchParams(location.search).get('shop')});
@@ -70,11 +97,13 @@ try {
 
   // Owner approves them as a new wholesale customer.
   await P.getByRole('button', {name:'Refresh'}).click();
+  await P.locator('.billrow', {hasText:'Lane Toys'}).click();
+  check(/TextsAgreed to texts/.test(await P.locator('.sheet').textContent()) && (await P.locator('.sheet').textContent()).includes(WORDS), 'the sign-up shows Agreed to texts, when and the wording');
+  await P.keyboard.press('Escape');
   await P.locator('.billrow', {hasText:'Corner Shop'}).click();
   const sheet = await P.locator('.sheet').textContent();
   check(sheet.includes('12 Market St, Hackettstown, NJ 07840') && sheet.includes('(908) 555-0142'), 'owner sees the phone and shipping address');
-  check(/OK to text offersYes, since/.test(sheet), 'the owner sees they said yes to text offers');
-  if (SHOTS) await P.screenshot({path:path.join(SHOTS, 'approve.png')});
+  check(/TextsNo texts/.test(sheet), 'the sign-up shows No texts for someone who did not agree');
   check(await P.locator('.sheet').getByLabel('Customer type').inputValue() === 'streamer', 'the type the customer picked is filled in for the owner');
   await P.getByRole('button', {name:'Approve'}).click();
   await P.getByText('Approved. They can order now.').waitFor({timeout:10000});
@@ -125,6 +154,37 @@ try {
   await C.locator('#tabs .tab[data-tab="orders"]').click();
   await C.getByText(/INV-\d+/).first().waitFor({timeout:15000});
   check(true, 'the customer sees their order with its invoice number');
+
+  // The customer turns texts on from My orders; their page in Stockroom follows.
+  await C.locator('.smscard').getByRole('button', {name:'Change'}).click();
+  await C.getByRole('button', {name:'Turn on text messages'}).click();
+  await C.getByText('Tick the box to agree first.').waitFor({timeout:5000});
+  await C.locator('.sheet').getByRole('checkbox', {name:WORDS}).check();
+  await C.getByRole('button', {name:'Turn on text messages'}).click();
+  await C.locator('.smscard', {hasText:'On'}).waitFor({timeout:10000}); check(true, 'a customer with an account turns texts on');
+  const custPage = async () => {
+    await P.keyboard.press('Escape'); await P.getByRole('tab', {name:/^Order portal/}).click(); await P.getByRole('button', {name:'Refresh'}).click(); await P.waitForTimeout(1200);
+    await P.getByRole('tab', {name:'Customers'}).click();
+    const r = P.locator('.panel .row', {hasText:'Corner Shop'}); if (!(await r.locator('.det').count())) await r.locator('.r1').click();
+    return r.locator('.det').textContent();
+  };
+  check(/Agreed to texts/.test(await custPage()), 'the customer page in Stockroom shows Agreed to texts');
+  if (SHOTS) await P.screenshot({path:SHOTS + '/customer.png'});
+  await C.locator('.smscard').getByRole('button', {name:'Change'}).click();
+  await C.getByRole('button', {name:'Turn off text messages'}).click();
+  await C.locator('.smscard', {hasText:'Off'}).waitFor({timeout:10000});
+  check(/No texts/.test(await custPage()), 'and No texts after they turn it off');
+
+  // The two public pages, signed out and on a phone.
+  const W = await page(await context(b, {viewport:{width:390, height:844}, deviceScaleFactor:2, isMobile:true}), errs);
+  for (const [f, title, words] of [['privacy', 'Privacy Policy', ['SOLESPPLY CORP', 'We do not sell or share your SMS opt-in data or personal information with third parties for marketing purposes']],
+    ['terms', 'Terms & Conditions', ['SOLESPPLY CORP', 'SMS Terms', 'Message frequency varies', 'Message and data rates may apply', 'STOP', 'HELP', 'superiorspply@gmail.com', '(862) 310-6969']]]){
+    await W.goto(SITE + f + '.html');
+    const t = await W.locator('body').innerText();
+    check(await W.title() === title && words.every(w => t.includes(w)), title + ' opens signed out with the wording it needs');
+    check(await W.evaluate(() => document.documentElement.scrollWidth <= innerWidth), title + ' fits a phone');
+    if (SHOTS) await W.screenshot({path:`${SHOTS}/${f}.png`, fullPage:true});
+  }
   check(!(await C.locator('.order .ship').count()), 'an order that has not shipped shows no tracking');
 
   // The owner ships it with UPS: the customer sees the tracking number and a Track package link.

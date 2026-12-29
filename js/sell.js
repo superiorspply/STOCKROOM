@@ -119,14 +119,6 @@ function kindField(label, current){
   return {node:h('label', {class:'f'}, h('span', {}, label), sel), sel, missing:() => !sel.value, value:() => sel.value === 'none' ? '' : sel.value};
 }
 
-// Leave to text offers. Never ticked for them and never needed (US marketing-text rules); the answer is saved with the
-// sign-up. If this wording changes, keep: who texts, that it is marketing and may be automated, optional, rates, STOP.
-function textField(why, current){
-  const box = h('input', {type:'checkbox', 'aria-describedby':'textfine'}); box.checked = !!current;
-  return {node:h('div', {class:'textok'}, h('label', {}, box, h('span', {}, 'OK to text me offers')),
-    h('p', {id:'textfine'}, 'Optional. ' + S.info.company_name + ' can send recurring marketing texts, some of them automated, to the phone number above. ' + why + ' Message frequency varies. Message and data rates may apply. Reply STOP to stop.')), value:() => box.checked};
-}
-
 function authScreen(mode){
   $('#tabs').hidden = true; $('#signout').hidden = true;
   mode = mode || 'signup';
@@ -136,10 +128,10 @@ function authScreen(mode){
   const name = h('input', {type:'text', autocomplete:'name', placeholder:'Your name'});
   const phone = h('input', {type:'tel', autocomplete:'tel', placeholder:'Phone number'});
   const payout = h('input', {type:'text', maxlength:'200', placeholder:'e.g. Zelle, Cash App, PayPal, check'});
-  const kind = kindField('Which one are you?'), texts = textField('You can sell to us without it.');
+  const kind = kindField('Which one are you?');
   const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, mode === 'signup' ? 'Create account' : 'Sign in');
   const form = h('form', {novalidate:true},
-    mode === 'signup' ? [h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone), texts.node, kind.node,
+    mode === 'signup' ? [h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone), kind.node,
       h('label', {class:'f'}, h('span', {}, 'How you want to be paid (optional)'), payout)] : null,
     h('label', {class:'f'}, h('span', {}, 'Email'), email),
     h('label', {class:'f'}, h('span', {}, mode === 'signup' ? 'Choose a password (8 or more characters)' : 'Password'), pass),
@@ -156,7 +148,7 @@ function authScreen(mode){
     go.disabled = true;
     try {
       if (mode === 'signup'){
-        try { sessionStorage.setItem('sell_join_' + KEY, JSON.stringify({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim(), kind:kind.value(), textOk:texts.value()})); } catch(e){}
+        try { sessionStorage.setItem('sell_join_' + KEY, JSON.stringify({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim(), kind:kind.value()})); } catch(e){}
         const {data, error} = await sb.auth.signUp({email:em, password:pass.value, options:{emailRedirectTo:location.href}});
         if (error) throw error;
         if (!data.session){ msg.className = 'msg ok'; msg.textContent = 'Check your email to confirm your address, then come back to this page and sign in.'; go.disabled = false; return; }
@@ -206,10 +198,10 @@ function detailsForm(label, done){
   const name = h('input', {type:'text', autocomplete:'name', value:me.name || ''});
   const phone = h('input', {type:'tel', autocomplete:'tel', value:me.phone || ''});
   const payout = h('input', {type:'text', maxlength:'200', value:me.payout || '', placeholder:'e.g. Zelle, Cash App, PayPal, check'});
-  const kind = kindField('Which one are you?', S.me ? me.kind || 'none' : ''), texts = textField('You can sell to us without it.', me.text_ok);
+  const kind = kindField('Which one are you?', S.me ? me.kind || 'none' : '');
   const msg = h('p', {class:'msg'});
   const go = h('button', {class:'btn primary', type:'submit', style:'width:100%'}, label);
-  const form = h('form', {novalidate:true}, h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone), texts.node, kind.node,
+  const form = h('form', {novalidate:true}, h('label', {class:'f'}, h('span', {}, 'Your name'), name), h('label', {class:'f'}, h('span', {}, 'Phone'), phone), kind.node,
     h('label', {class:'f'}, h('span', {}, 'How you want to be paid (optional)'), payout), go, msg);
   form.addEventListener('submit', async e => {
     e.preventDefault(); msg.className = 'msg'; msg.textContent = '';
@@ -217,7 +209,7 @@ function detailsForm(label, done){
     if (!phoneOk(phone.value)){ msg.className = 'msg bad'; msg.textContent = 'Add your phone number.'; phone.focus(); return; }
     if (kind.missing()){ msg.className = 'msg bad'; msg.textContent = 'Pick the one that fits you.'; kind.sel.focus(); return; }
     go.disabled = true;
-    try { await join({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim(), kind:kind.value(), textOk:texts.value()}); await done(); }
+    try { await join({name:name.value.trim(), phone:phone.value.trim(), payout:payout.value.trim(), kind:kind.value()}); await done(); }
     catch(err){ msg.className = 'msg bad'; msg.textContent = errText(err); go.disabled = false; }
   });
   return form;
@@ -230,7 +222,7 @@ function joinScreen(){
     detailsForm('Continue', afterSignIn)));
 }
 async function join(d){
-  const {error} = await sb.rpc('sell_join', {key:KEY, name:d.name, phone:d.phone || '', payout:d.payout || '', kind:d.kind == null ? null : d.kind, text_ok:d.textOk == null ? null : d.textOk});
+  const {error} = await sb.rpc('sell_join', {key:KEY, name:d.name, phone:d.phone || '', payout:d.payout || '', kind:d.kind == null ? null : d.kind});
   if (error) throw error;
   try { sessionStorage.removeItem('sell_join_' + KEY); } catch(e){}
 }

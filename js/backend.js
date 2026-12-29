@@ -627,9 +627,9 @@ const runtime = {
     return {
       // {key, enabled, welcome, url} or null when the portal has not been set up.
       async settings(){
-        const {data, error} = await sb.from('portal_settings').select('portal_key, enabled, welcome').eq('company_id', S.company.id).maybeSingle();
+        const {data, error} = await sb.from('portal_settings').select('portal_key, enabled, welcome, sms_business').eq('company_id', S.company.id).maybeSingle();
         if (error) fail(error);
-        return data ? {key:data.portal_key, enabled:data.enabled, welcome:data.welcome || '', url:new URL('order.html?shop=' + encodeURIComponent(data.portal_key), siteUrl()).href} : null;
+        return data ? {key:data.portal_key, enabled:data.enabled, welcome:data.welcome || '', sms:!!data.sms_business, url:new URL('order.html?shop=' + encodeURIComponent(data.portal_key), siteUrl()).href} : null;
       },
       async setSettings(key, enabled, welcome){
         const {data, error} = await sb.rpc('portal_set', {cid:S.company.id, key, on_off:enabled !== false, welcome_text:welcome || ''});

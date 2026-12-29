@@ -21,8 +21,9 @@ const FAKE_SDK = `(()=>{
     mute(v){ this.m = v; } isMuted(){ return this.m; } sendDigits(d){ this.digits += d; }
   }
   class Device extends Emitter {
-    constructor(t){ super(); this.t = t; window.__dev = this; }
-    async register(){ this.emit('registered'); } destroy(){ if (window.__dev===this) window.__dev = null; } updateToken(t){ this.t = t; }
+    constructor(t){ super(); this.t = t; this.state = 'unregistered'; window.__dev = this; window.__devs = (window.__devs || 0) + 1; }
+    static get audioContext(){ return window.__audio = window.__audio || {state:'suspended', async resume(){ this.state = 'running'; }}; }
+    async register(){ this.state = 'registered'; this.emit('registered'); } destroy(){ this.state = 'destroyed'; if (window.__dev===this) window.__dev = null; } updateToken(t){ this.t = t; }
     async connect(o){ const r = await (await fetch('${API}/mock-twilio/connect', {method:'POST', body:JSON.stringify({token:this.t, params:o.params})})).json(); const c = new Call(''); window.__call = c; window.__out = r; return c; }
     ring(from, id){ const c = new Call(from, id); window.__call = c; this.emit('incoming', c); }
   }
@@ -58,12 +59,18 @@ try {
   const before = (await mock('/state')).log.length;
   await P.locator('.tabs [data-tab="calls"]').waitFor();
   await goTab(P, /^Calls/);
+  const C0 = await mk({storageState:await ctx.storageState(), viewport:{width:1280, height:900}}), early = await page(C0, errs); early.setDefaultTimeout(8000);
+  await early.goto(SITE); await early.locator('#status.live').waitFor({timeout:10000}); await early.locator('.tabs [data-tab="calls"]').waitFor();
   await P.getByRole('button', {name:'Set up calling'}).click();
   await sheet.getByRole('button', {name:'Connect the number', exact:true}).click();
   await sheet.getByText('(862) 555-0100 rings in Stockroom').waitFor({timeout:15000});
   const st = await mock('/state');
   check(st.number.voice_url === FN + '?hook=in' && st.number.status_callback === FN + '?hook=end' && st.app.VoiceUrl === FN + '?hook=out', 'the number and the app point at Stockroom');
   check(st.number.sms_url === 'https://texts.example/inbox' && !st.log.slice(before).some(l => Object.keys(l.form).some(k => /sms|message/i.test(k))), 'texting settings are never touched');
+  await early.evaluate(() => window.dispatchEvent(new Event('online')));
+  await early.waitForFunction(() => window.__dev && window.__dev.state === 'registered', null, {timeout:8000});
+  check(true, 'a screen opened before the number was connected starts ringing without a reload');
+  await C0.close();
   await sheet.getByRole('button', {name:'Close'}).click();
   await P.locator('#phoneState').getByText('Ready').waitFor({timeout:8000});
   check(true, 'the phone is ready');
@@ -137,6 +144,15 @@ try {
   // On a phone, the same person: Calls is under More, and the phone box fits.
   const C2 = await mk({storageState:await ctx.storageState(), viewport:{width:390, height:844}}), Q = await page(C2, errs);
   await Q.goto(SITE); await Q.locator('#status.live').waitFor({timeout:10000}); await Q.waitForFunction(() => window.__dev);
+  const bar = Q.locator('#ringBar');
+  await bar.waitFor({timeout:8000}); check(true, 'a page nobody has tapped says calls can\'t ring out loud yet');
+  await bar.getByRole('button', {name:'Turn on sound'}).click(); await bar.waitFor({state:'detached', timeout:5000});
+  check(await Q.evaluate(() => window.__audio.state) === 'running', 'one tap turns the ringer on');
+  // The phone drops off (the computer slept): it reconnects by itself, without a reload.
+  await Q.evaluate(() => { window.__dev.state = 'unregistered'; window.__dev.emit('unregistered'); window.dispatchEvent(new Event('online')); });
+  await Q.waitForFunction(() => window.__devs === 2 && window.__dev && window.__dev.state === 'registered', null, {timeout:8000});
+  check(true, 'a phone that dropped off reconnects without a reload');
+  check(await P.evaluate(() => window.__dev.state) === 'registered', 'the same person\'s other screen stays connected too');
   await goTab(Q, /^Calls/); await Q.evaluate(() => window.__dev.ring('+19085557142')); await Q.locator('#phoneBox').waitFor(); await shot(Q, 'phone');
   const r = await Q.locator('#phoneBox').boundingBox(); check(r.x >= 0 && r.x + r.width <= 390 && await Q.evaluate(() => document.documentElement.scrollWidth) <= 390, 'the phone fits a small screen');
 

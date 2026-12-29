@@ -220,9 +220,10 @@ const bearer = req => verify((req.headers.authorization || '').replace(/^Bearer 
 
 /* ---------- auth ---------- */
 const hash = (pw, salt) => salt + ':' + crypto.scryptSync(pw, salt, 32).toString('hex');
+const META = new Map();   // user_metadata by user id, as sign-up's options.data and updateUser set it
 function session(u){
   const exp = Math.floor(Date.now() / 1000) + 3600;
-  const user = {id:u.id, aud:'authenticated', role:'authenticated', email:u.email, app_metadata:{}, user_metadata:{}, created_at:new Date().toISOString()};
+  const user = {id:u.id, aud:'authenticated', role:'authenticated', email:u.email, app_metadata:{}, user_metadata:META.get(u.id) || {}, created_at:new Date().toISOString()};
   return {access_token:sign({sub:u.id, email:u.email, role:'authenticated', aud:'authenticated', exp}), token_type:'bearer', expires_in:3600, expires_at:exp,
     refresh_token:sign({sub:u.id, email:u.email, typ:'refresh', exp:exp + 86400 * 30}), user};
 }
@@ -235,6 +236,9 @@ async function auth(req, res, url){
     if (String(body.password || '').length < 6) return send(res, 422, {code:422, error_code:'weak_password', msg:'Password should be at least 6 characters.'});
     const id = crypto.randomUUID();
     await q('insert into auth.users(id, email, pw) values ($1, $2, $3)', [id, email, hash(body.password, crypto.randomBytes(8).toString('hex'))]);
+    if (body.data) META.set(id, body.data);
+    // An address starting confirm- has to be confirmed first, like the live site: no session yet. Signing in then works.
+    if (email.startsWith('confirm-')) return send(res, 200, Object.assign(session({id, email}).user, {confirmation_sent_at:new Date().toISOString()}));
     return send(res, 200, session({id, email}));
   }
   if (p === '/token'){
@@ -254,6 +258,7 @@ async function auth(req, res, url){
   if (p === '/user'){
     const c = bearer(req); if (!c || !c.sub) return send(res, 401, {code:401, msg:'invalid JWT'});
     if (req.method === 'PUT' && body.password) await q('update auth.users set pw = $2 where id = $1', [c.sub, hash(body.password, crypto.randomBytes(8).toString('hex'))]);
+    if (req.method === 'PUT' && body.data) META.set(c.sub, Object.fromEntries(Object.entries(Object.assign({}, META.get(c.sub), body.data)).filter(([, v]) => v != null)));
     return send(res, 200, session({id:c.sub, email:c.email}).user);
   }
   if (p === '/logout') return send(res, 204);

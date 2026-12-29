@@ -3032,13 +3032,23 @@ async function loadPortal(quiet){
   } catch(e){ state.portalErr = e.message || 'Could not load the order portal.'; if (!state.portal) state.portal = {settings:null, accounts:[], orders:[]}; }
   state.portalLoading = false; state.portalAt = Date.now();
   syncTabCounts();
-  if ((state.tab==='reports' || state.tab==='portal') && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
+  if ((state.tab==='reports' || state.tab==='portal' || (state.tab==='customers' && state.openCustomer)) && !document.querySelector('#modalRoot .sheet') && !(quiet && document.activeElement && document.activeElement.matches && document.activeElement.matches('input,textarea'))) renderList();
 }
 setInterval(()=>{ if (state.isAdmin && state.status==='live' && !document.hidden && Date.now()-(state.portalAt||0) > ((state.tab==='reports' && state.rview==='portal') || state.tab==='portal' ? 55000 : 300000)) loadPortal(true); }, 15000);
 const portalWaiting = () => state.portal ? state.portal.orders.filter(o=>o.status==='new').length + state.portal.accounts.filter(a=>a.status==='pending').length : 0;
 const portalAccountOf = o => (state.portal && state.portal.accounts || []).find(a=>a.user_id===o.user_id) || null;
 // The customer type someone picked for themselves when signing up on the order or sell page (a CTYPES key), as a badge.
 const kindBadge = a => a && ctypeLabel(a.kind) ? h('span',{class:'tbadge'}, ctypeLabel(a.kind)) : null;
+// Whether a portal customer agreed to text messages (only for a business that offers them). Only a yes may be texted.
+const smsOffered = () => !!(state.portal && state.portal.settings && state.portal.settings.sms);
+const smsBadge = ok => smsOffered() ? h('span',{class:ok ? 'badge b-in' : 'badge b-out'}, ok ? 'Agreed to texts' : 'No texts') : null;
+const smsText = a => a.sms_ok ? 'Agreed to texts '+fmtDateTime(a.sms_at) : 'No texts'+(a.sms_at ? ' (answered '+fmtDateTime(a.sms_at)+')' : ' (never asked)');
+// On a customer's page: yes when any order portal account of theirs agreed.
+function customerSms(c){
+  if (!smsOffered()) return null;
+  const as = state.portal.accounts.filter(a=>a.customer_id===c.id && a.status!=='blocked'), yes = as.filter(a=>a.sms_ok);
+  return h('div',{class:'meta',style:'margin-top:6px'}, smsBadge(yes.length>0), yes.map(a=>h('span',{}, fmtDateTime(a.sms_at)+' for '+(a.phone||'their number'))));
+}
 const portalWho = a => a ? (a.shop ? a.shop+' · '+a.name : a.name) : 'Customer';
 // One "label: value" row on the portal sheets; a phone or email becomes a link.
 const portalLine = (k, v, link) => v ? h('div',{class:'hrow2'}, h('span',{class:'meta',style:'margin:0'}, k), link ? h('a',{href:link,style:'color:inherit;font-weight:600;overflow-wrap:anywhere'}, v) : h('b',{style:'overflow-wrap:anywhere;white-space:pre-line;text-align:right'}, v)) : null;
@@ -3070,7 +3080,7 @@ function renderPortal(){
   if (pending.length){
     host.append(h('div',{class:'grp'}, 'Waiting for approval ', h('span',{}, String(pending.length))));
     host.append(h('div',{class:'row wide'}, pending.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
-      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a))),
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a), smsBadge(a.sms_ok))),
       h('span',{class:'attc','aria-hidden':'true'},'›')))));
   }
   const f = state.pofilter || 'new';
@@ -3086,7 +3096,7 @@ function renderPortal(){
   if (others.length){
     host.append(h('div',{class:'grp'}, 'Customers ', h('span',{}, String(others.length))));
     host.append(h('div',{class:'row wide'}, others.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
-      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a))),
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a), smsBadge(a.sms_ok))),
       h('span',{class:'attc','aria-hidden':'true'},'›')))));
   }
 }
@@ -3159,7 +3169,7 @@ function openPortalAccount(userId, after){
   const line = portalLine;
   openSheet(portalWho(a), h('div',{style:'display:grid;gap:14px'},
     h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, paBadge(a), h('span',{class:'hint'}, 'Signed up '+fmtDate(a.created_at))),
-    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Signed up as', ctypeLabel(a.kind)), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), line('Ship to', (a.address||'').replace(/\n/g, ', '))),
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Signed up as', ctypeLabel(a.kind)), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), smsOffered() ? line('Texts', smsText(a)) : null, a.sms_ok && a.sms_wording ? line('Agreed to', a.sms_wording) : null, line('Ship to', (a.address||'').replace(/\n/g, ', '))),
     a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new customer. Their phone, email and shipping address are saved to the customer.') : null,
     a.status!=='blocked' ? typeBox : null,
     err,
@@ -6808,7 +6818,8 @@ function renderCustomers(){
         h('div',{class:'det'},
           c.phone ? h('div',{}, h('a',{href:'tel:'+c.phone}, c.phone)) : null,
           c.email ? h('div',{}, h('a',{href:'mailto:'+c.email}, c.email)) : null,
-          c.notes ? h('div',{style:'color:var(--muted)'}, c.notes) : null),
+          c.notes ? h('div',{style:'color:var(--muted)'}, c.notes) : null,
+          customerSms(c)),
         addrs.length ? h('div',{},
           h('div',{class:'hh'}, addrs.length===1 ? 'Address' : 'Addresses'),
           addrs.map(a=>h('div',{class:'aitem'}, a.label ? h('div',{class:'al'}, a.label) : null, h('div',{class:'addr'}, a.text)))) : null,

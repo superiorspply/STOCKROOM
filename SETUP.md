@@ -230,13 +230,23 @@ Owners and admins set it up; owners, admins and staff can buy labels and check t
 
 ## Phone calls (Twilio)
 
-Employees make and answer calls on the company's Twilio number inside Stockroom. Texting is not part of this.
+Employees make and answer calls on the company's Twilio number inside Stockroom. Texting is set up separately, below.
 
 1. **Add the keys as Supabase secrets.** In Supabase, go to **Edge Functions → Secrets** and add `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` (from the Twilio dashboard), and `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` (in Twilio: **Settings → Account settings → API keys & auth tokens → Create API key**, type **Standard**, region United States). Never put them in this repo or in the site.
 2. **Update the database.** In the **SQL Editor**, run [`supabase/migrations/20261226000000_calls.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261226000000_calls.sql).
 3. **Deploy the function.** Go to **Edge Functions → Deploy a new function → Via Editor**, name it exactly `calls`, replace the sample code with everything in [`supabase/functions/calls/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/calls/index.ts), and deploy. Then turn **Verify JWT** off in its **Details**: Twilio has no Stockroom sign-in, so the function checks Twilio's signature instead.
 4. **Switch it on for the company.** In the SQL Editor: `select public.support_set_calls('<company id>', true, '+1XXXXXXXXXX');` with the Twilio number.
 5. **Connect the number.** In Stockroom, open **Calls → Set up calling → Connect the number**. This changes only the number's call settings in Twilio, and **Disconnect the number** puts them back.
+
+## Texting Inbox (Twilio)
+
+Customers' texts to the company's number arrive in **Inbox**, and employees answer from there under their own name. Stockroom only texts people who agreed on the order portal or who texted first, and stops as soon as someone replies STOP. It uses the same four Twilio secrets as phone calls.
+
+1. **Update the database.** In the **SQL Editor**, run [`supabase/migrations/20261230000000_texts.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261230000000_texts.sql).
+2. **Deploy the function.** Deploy [`supabase/functions/texts/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/texts/index.ts) as `texts`, with **Verify JWT** off, the same way as `calls`.
+3. **Switch on receiving.** In the SQL Editor: `select public.support_set_texting('<company id>', true, '+1XXXXXXXXXX', 'LEGAL BUSINESS NAME');`. Then in Stockroom: **Inbox → Set up texting → Connect the number**. This changes only the number's texting settings in Twilio, and **Disconnect the number** puts them back.
+4. **Set the HELP answer in Twilio.** In the number's Messaging Service, under **Opt-Out Management**, make the HELP reply name the business and say how to reach it. Twilio sends the STOP, START and HELP answers itself.
+5. **Switch on sending, only once the carriers have approved the texting campaign** (Texting settings shows **Carrier approval: Approved**): the same line as step 3 with `, true` added at the end: `select public.support_set_texting('<company id>', true, '+1XXXXXXXXXX', 'LEGAL BUSINESS NAME', true);`. Send the first text to your own phone.
 
 ## Email blasts
 

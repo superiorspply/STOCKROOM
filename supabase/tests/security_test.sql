@@ -1067,6 +1067,94 @@ select t.works($$select public.call_set_greeting((select v::uuid from ids where 
 reset role; set role anon;
 select t.fails($$select * from public.calls$$, 'calls: signed-out visitors cannot read calls');
 select t.fails($$select public.call_note((select id from noted), 'x')$$, 'calls: signed-out visitors cannot write notes');
+-- Texting inbox. A1 is staff called Mike, A2 a viewer (see phone calls above).
+reset role;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+create temp table tx as select v::uuid as a, (select v::uuid from ids where k='B') as b, '00000000-0000-0000-0000-0000000000a1'::uuid as mike from ids where k='A'; grant select on tx to authenticated, anon, service_role;
+select t.ok(public.text_phone('(908) 555-7142') = '+19085557142' and public.text_phone('1-908-555-7142') = '+19085557142' and public.text_phone('+44 7700 900123') = '' and public.text_phone('876 555 0123') = '' and public.text_phone('12345') = '', 'texts: numbers are read however they were typed, US and Canada only');
+select t.ok((select bool_and(public.text_meaning(w) = 'stop') from unnest(array['STOP',' stop. ','Stop!','quit','END','revoke','opt out','OptOut','cancel','Unsubscribe','stopall']) w), 'texts: every STOP word counts');
+select t.ok((select bool_and(public.text_meaning(w) = 'maybe_stop') from unnest(array['Please don''t text me anymore','stop texting me','do not contact me','remove me from your list','wrong number','no more texts please','please stop']) w), 'texts: asking to stop in other words is noticed');
+select t.ok((select bool_and(public.text_meaning(w) = '') from unnest(array['Can I stop by at 3?','Yes','cancel my order 1023 please','What time do you end today?','Text me when it ships','Can you take 10 off?','I never got a message about my box']) w), 'texts: ordinary questions are not mistaken for STOP');
+select t.ok(public.text_deal_hours('2026-07-01 15:00+00') and not public.text_deal_hours('2026-07-01 14:59+00') and public.text_deal_hours('2026-12-01 16:00+00') and not public.text_deal_hours('2026-12-02 01:00+00'), 'texts: deals only 11 AM to 8 PM Eastern, summer and winter');
+select public.support_set_texting((select a from tx), true, '+18625550100', 'ACME CORP');
+select t.ok(not public.text_in('+18625550100', 'SMnot', '+19085557142', 'Hi'), 'texts: nothing is taken in before the number is connected');
+update public.text_settings set connected_at = now() where company_id = (select a from tx);
+set role service_role;
+select t.ok(public.text_in('+18625550100', 'SM1', '+19085557142', 'Do you have squishies?') and public.text_in('+18625550100', 'SM1', '+19085557142', 'Do you have squishies?'), 'texts: a text comes in');
+select t.ok(not public.text_in('+18625550111', 'SM0', '+19085557142', 'Hi'), 'texts: a number that is not ours is ignored');
+select t.ok((select count(*) = 1 and min(t2.customer_id) = 'call-c1' and min(t2.unread) = 1 from public.texts x join public.text_threads t2 on t2.id = x.thread_id), 'texts: kept once even if Twilio repeats it, and matched to the customer');
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Yes', 'reply', gen_random_uuid())$$, 'texts: nothing goes out while sending is off');
+reset role; select public.support_set_texting((select a from tx), true, '+18625550100', 'ACME CORP', true); set role service_role;
+select t.ok((select full_text = E'Yes we do\n- Mike, ACME CORP\nReply STOP to opt out' and to_number = '+19085557142' and from_number = '+18625550100' from public.text_claim((select a from tx), (select mike from tx), '(908) 555-7142', ' Yes we do ', 'reply', '00000000-0000-0000-0000-0000000000f1')), 'texts: staff answer someone who texted first, signed with their name, the first one with how to opt out');
+select t.ok(not exists (select 1 from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Yes we do', 'reply', '00000000-0000-0000-0000-0000000000f1')), 'texts: the same text twice goes out once');
+select t.ok((select full_text = E'Anything else?\n- Mike, ACME CORP' from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Anything else?', 'reply', '00000000-0000-0000-0000-0000000000f2')), 'texts: later ones only carry the name');
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'New drop!', 'deal', gen_random_uuid())$$, 'texts: no deals to someone who only texted first');
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+12015550188', 'Hello', 'reply', gen_random_uuid())$$, 'texts: nobody who never agreed or texted is texted');
+select t.fails($$select * from public.text_claim((select a from tx), '00000000-0000-0000-0000-0000000000a2', '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: viewers cannot text');
+select t.fails($$select * from public.text_claim((select a from tx), '00000000-0000-0000-0000-00000000000b', '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: another company cannot text from A''s number');
+select t.fails($$select * from public.text_claim((select a from tx), '00000000-0000-0000-0000-00000000000a', '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: a name is needed first');
+-- Twilio's notices in the wrong order.
+select public.text_result('00000000-0000-0000-0000-0000000000f1', 'SMo1', 'delivered'); select public.text_result('00000000-0000-0000-0000-0000000000f1', 'SMo1', 'sent');
+select t.ok((select status = 'delivered' from public.texts where sid = 'SMo1'), 'texts: a delivered text stays delivered');
+reset role; update public.text_threads set last_in_at = now() - interval '31 days'; set role service_role;
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: 30 days after their last text we can no longer write');
+-- Someone who agreed on the order portal, for the number they gave then.
+reset role;
+insert into public.portal_accounts(company_id, user_id, email, name, phone, address, status, sms_ok, sms_at, sms_wording)
+  select a, '00000000-0000-0000-0000-00000000000b', 'dana@x.test', 'Dana', '908.555.7142', '1 Main Street', 'approved', true, now(), 'words' from tx
+  on conflict (company_id, user_id) do update set phone = excluded.phone, sms_ok = true;
+insert into public.portal_sms_log(company_id, user_id, phone, ok, wording) select a, '00000000-0000-0000-0000-00000000000b', '908.555.7142', true, 'words' from tx;
+select t.ok((select state = 'agreed' from public.text_can((select a from tx), '+19085557142')), 'texts: ticking the box counts, however the number was typed');
+update public.portal_accounts set phone = '2015550177' where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b';
+select t.ok((select state = 'no' from public.text_can((select a from tx), '+12015550177')), 'texts: a changed phone number did not agree');
+select t.ok((select state = 'no' from public.text_can((select b from tx), '+19085557142')), 'texts: a yes to A is not a yes to B');
+-- Asking to stop in their own words, then STOP, then START.
+set role service_role;
+select public.text_in('+18625550100', 'SM2', '+19085557142', 'please don''t text me anymore');
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Sorry', 'reply', gen_random_uuid())$$, 'texts: texts pause when someone seems to ask us to stop');
+reset role; set role authenticated; select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.fails($$select public.text_unpause((select a from tx), '+19085557142')$$, 'texts: staff cannot decide that');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.works($$select public.text_unpause((select a from tx), '+19085557142')$$, 'texts: the owner can');
+reset role; set role service_role;
+select public.text_in('+18625550100', 'SM3', '+19085557142', 'Stop.');
+reset role;
+select t.ok((select state = 'stopped' from public.text_can((select a from tx), '+19085557142')), 'texts: STOP blocks the number at once');
+select t.ok((select not sms_ok from public.portal_accounts where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b')
+  and (select not ok and wording = 'Replied STOP by text' from public.portal_sms_log where company_id = (select a from tx) order by id desc limit 1), 'texts: STOP turns their portal answer to no, with a line in its history');
+set role service_role;
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: nobody can text after STOP');
+select public.text_in('+18625550100', 'SM4', '+19085557142', 'one more thing');
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: writing again does not lift a STOP');
+select public.text_in('+18625550100', 'SM5', '+19085557142', 'START');
+select t.ok(exists (select 1 from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Welcome back', 'reply', '00000000-0000-0000-0000-0000000000f3')), 'texts: START allows replies again');
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'New drop!', 'deal', gen_random_uuid())$$, 'texts: START does not bring deals back');
+select public.text_result('00000000-0000-0000-0000-0000000000f3', '', 'failed', '21610');
+reset role;
+select t.ok((select state = 'stopped' from public.text_can((select a from tx), '+19085557142')), 'texts: a STOP that only Twilio knows about blocks the number too');
+select t.ok(not exists (select 1 from realtime.messages where event = 'texts' and (payload - 'id') <> '{}'::jsonb), 'texts: live updates carry only the conversation''s id');
+-- What the app may do.
+set role authenticated; select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok(t.count('select * from public.texts') > 0 and t.count('select * from public.text_threads') = 1, 'texts: staff read the inbox');
+select t.fails($$insert into public.texts(company_id, thread_id, direction) select company_id, id, 'out' from public.text_threads$$, 'texts: texts cannot be added from the app');
+select t.fails($$update public.text_threads set stopped = false$$, 'texts: a STOP cannot be undone from the app');
+select t.fails($$select * from public.text_optouts$$, 'texts: the STOP list is only read through the rules');
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: sending is only through the server');
+select t.fails($$select public.text_in('+18625550100', 'SMx', '+12015550188', 'START')$$, 'texts: a text cannot be made up from the app');
+select t.fails($$select public.text_result('00000000-0000-0000-0000-0000000000f3', '', 'delivered')$$, 'texts: what happened to a text cannot be written from the app');
+select t.fails($$select public.support_set_texting((select a from tx), true, '+18625550100', 'X', true)$$, 'texts: only support switches texting on');
+select t.works($$select public.text_link((select a from tx), '+19085557142', 'call-c2')$$, 'texts: staff link a number to a customer');
+select t.works($$select public.text_block((select a from tx), '201-555-0188')$$, 'texts: staff can block a number for someone who asks');
+select t.as_user('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com');
+select t.ok(t.count('select * from public.texts') = 0 and t.count('select * from public.text_threads') = 0, 'texts: viewers cannot read texts');
+select t.fails($$select * from public.text_permission((select a from tx), '+19085557142')$$, 'texts: viewers cannot see who agreed');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.ok(t.count('select * from public.texts') = 0 and t.count('select * from public.text_threads') = 0, 'texts: another company cannot read A''s texts');
+select t.fails($$select public.text_block((select a from tx), '+19085557142')$$, 'texts: another company cannot block A''s numbers');
+select t.ok((select not enabled and number = '' from public.text_status((select b from tx))), 'texts: B does not have texting');
+reset role; set role anon;
+select t.fails($$select * from public.texts$$, 'texts: signed-out visitors cannot read texts');
+select t.fails($$select * from public.text_permission((select a from tx), '+19085557142')$$, 'texts: signed-out visitors cannot look up numbers');
 reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

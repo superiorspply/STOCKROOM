@@ -171,9 +171,10 @@ function makeDb(cid){
         else apply(p.coll, p.id, p.data);
       })
       .on('broadcast', {event:'calls'}, () => window.dispatchEvent(new Event('stockroom:calls')))
+      .on('broadcast', {event:'texts'}, () => window.dispatchEvent(new Event('stockroom:texts')))
       .subscribe(status => {
         if (status === 'SUBSCRIBED'){
-          if (everSubscribed) window.dispatchEvent(new Event('stockroom:calls'));
+          if (everSubscribed) ['calls','texts'].forEach(e => window.dispatchEvent(new Event('stockroom:' + e)));
           // After a reconnect, reload everything so changes made while offline are not missed.
           if (everSubscribed) loadAll().catch(()=>{});
           everSubscribed = true;
@@ -541,6 +542,52 @@ const runtime = {
       connect: () => call({action:'setup'}),
       disconnect: () => call({action:'disconnect'}),
       get companyId(){ return S.company.id; }
+    };
+  },
+  texts(){
+    // The texting Inbox goes through Twilio with the texts edge function. Conversations are rows in text_threads and
+    // texts; who may be texted is decided in the database when a text is sent.
+    // Errors are Error(message) with .code ('not_setup', 'secrets', 'off', 'auth', 'number', 'refused', 'twilio', ...).
+    const call = async body => {
+      const {data, error} = await sb.functions.invoke('texts', {body:Object.assign({company_id:S.company.id}, body)});
+      if (error){
+        let j = {};
+        try { j = await error.context.json(); } catch(e){}
+        const err = new Error(j.error || (/Failed to send|fetch/i.test(error.message) ? 'Texting is not set up yet, or you are offline.' : error.message));
+        err.code = j.code || ''; throw err;
+      }
+      return data;
+    };
+    const rpc = async (fn, args) => {
+      const {data, error} = await sb.rpc(fn, Object.assign({cid:S.company.id}, args));
+      if (error){ const e = new Error(error.message); e.code = error.code || ''; throw e; }
+      return data;
+    };
+    const rows = async q => { const {data, error} = await q; if (error) throw new Error(error.message); return data; };
+    return {
+      async status(){
+        const r = (await rpc('text_status') || [])[0] || {};
+        return {enabled:!!r.enabled, connected:!!r.connected, sending:!!r.sending, number:r.number || '', business:r.business || '', myName:r.my_name || ''};
+      },
+      // The 500 most recent conversations, and one conversation's newest 300 texts, oldest first.
+      threads: () => rows(sb.from('text_threads').select('id, phone, customer_id, linked, last_at, last_body, last_dir, unread, paused_at, stopped')
+        .eq('company_id', S.company.id).order('last_at', {ascending:false}).limit(500)),
+      messages: async thread => (await rows(sb.from('texts').select('id, direction, body, media, kind, status, error_code, user_name, at')
+        .eq('company_id', S.company.id).eq('thread_id', thread).order('at', {ascending:false}).limit(300))).reverse(),
+      onChange: fn => window.addEventListener('stockroom:texts', fn),
+      // Whether a number may be texted: {state: agreed|replies|stopped|paused|no|bad, since, until, dealHours, first}.
+      async permission(phone){ const r = (await rpc('text_permission', {phone_number:phone}) || [])[0] || {}; return {state:r.state || 'no', since:r.since, until:r.until, dealHours:!!r.deal_hours, first:!!r.first}; },
+      // id is made up by the app and kept for a retry, so the same text never goes out twice.
+      send: (id, phone, words, about) => call({action:'send', id, phone, words, about}),
+      seen: phone => rpc('text_seen', {phone_number:phone}),
+      link: (phone, customer) => rpc('text_link', {phone_number:phone, customer}),
+      block: phone => rpc('text_block', {phone_number:phone}),
+      unpause: phone => rpc('text_unpause', {phone_number:phone}),
+      async photo(id, n, type){ const b = await call({action:'photo', id, n}); return URL.createObjectURL(new Blob([b], {type})); },
+      // Owners and admins: missing Supabase secrets, whether texts reach Stockroom, and the carriers' answer.
+      check: () => call({action:'check'}),
+      connect: () => call({action:'setup'}),
+      disconnect: () => call({action:'disconnect'})
     };
   },
   email(){

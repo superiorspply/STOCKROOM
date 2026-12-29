@@ -165,6 +165,15 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .pbtop{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.pbwho{display:grid;gap:2px;min-width:0}.pbwho b{font-size:18px;overflow-wrap:anywhere}#callTime{font-variant-numeric:tabular-nums;font-weight:600}
 .pbacts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.pbacts .btn{flex:1}.pbpad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px}
 .callrow{gap:10px;align-items:center}
+.inbox{display:grid;gap:14px}.inbox.open .txlist{display:none}.txlist .invrow{align-items:center;gap:10px}.txlist .row{padding:6px}.txlist .invrow{padding:10px 12px;border-top:0;border-radius:16px}.txlist .invrow[aria-current=true]{background:var(--accent-soft)}
+.txsnip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.txsnip.un{color:var(--ink);font-weight:600}.txname{flex:1;min-width:0;text-align:left}
+.txconv textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1px solid var(--line2);border-radius:16px;padding:10px 13px;resize:vertical}.txconv[hidden]{display:none}.txconv{display:flex;flex-direction:column;min-width:0}.txhead{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}.txhead>div:first-child{flex:1;min-width:180px}.txhead b{font-size:18px;overflow-wrap:anywhere}.txacts{display:flex;gap:6px;flex-wrap:wrap}.txacts .btn,.txback{padding:7px 12px;font-size:14px;min-height:0}
+.txlog{display:flex;flex-direction:column;gap:8px;overflow:auto;max-height:52vh;min-height:140px;padding:12px 2px;margin:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.bub{max-width:82%;padding:9px 13px;border-radius:18px;background:var(--surface2,rgba(255,255,255,.07));white-space:pre-line;overflow-wrap:anywhere;align-self:flex-start}
+.bub.out{align-self:flex-end;background:var(--accent-soft)}.bub.bad{outline:1px solid var(--bad)}.bub small{display:block;margin-top:4px;color:var(--muted);font-size:12px}.bub img{display:block;max-width:100%;max-height:260px;border-radius:12px;margin:4px 0}
+.txcall{align-self:center;background:none;border:0;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;padding:4px 10px}
+@media (max-width:999px){.txlog{max-height:36vh;min-height:110px}.txinvs{display:none}}
+@media (min-width:1000px){.inbox{grid-template-columns:minmax(260px,340px) 1fr;align-items:start}.inbox.open .txlist{display:block}.txback{display:none}}
 @media (min-width:1000px){#phoneBox{bottom:20px;right:20px}}
 .backdrop{position:fixed;inset:0;background:var(--backdrop);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--surface);border:1px solid var(--line);width:100%;max-width:520px;max-height:92%;overflow:auto;border-radius:28px 28px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);animation:up .18s ease-out}
@@ -648,6 +657,7 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
   <button role="tab" data-tab="inventory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5v-9Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg>Inventory</button>
   <button role="tab" data-tab="customers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .7 3.5 2.5 3.5 5.7"/></svg>Customers</button>
   <button role="tab" data-tab="calls" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h4l2 5-2.6 1.6a12 12 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg>Calls<span class="tcount" hidden></span></button>
+  <button role="tab" data-tab="texts" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 20 17h-8l-5 4v-4H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 4Z"/><path d="M7.5 9h9M7.5 12.5h6"/></svg>Inbox<span class="tcount" hidden></span></button>
   <button role="tab" data-tab="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>Orders</button>
   <button role="tab" data-tab="ups" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6Z"/><path d="M8.5 10.5v3a2 2 0 0 0 4 0v-3M14.5 15.5v-5h1.5a1.5 1.5 0 0 1 0 3h-1.5"/></svg>UPS</button>
   <button role="tab" data-tab="sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2Z"/><path d="M9 8h6M9 12h6"/></svg>Sales</button>
@@ -800,7 +810,7 @@ function subscribe(){
   if (state.isAdmin) state.db.collection('vendors').onSnapshot(snap=>{ state.vendors = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.vendors = []; });
   if (state.isAdmin) state.db.collection('purchases').onSnapshot(snap=>{ state.purchases = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); renderPurchasesIfOpen(); }, ()=>{ state.purchases = []; });
   if (state.isAdmin) refreshStockx();
-  refreshUps(); startCalls();
+  refreshUps(); startCalls(); startTexts();
   state.db.doc('settings/ups').onSnapshot(d=>{ state.upsSettings = d.exists ? (d.data()||{}) : {}; }, ()=>{});
   state.db.collection('shipments').onSnapshot(snap=>{ state.shipments = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); if (state.tab==='ups' && host && !document.querySelector('#modalRoot .sheet')) renderList(); }, ()=>{ state.shipments = []; });
   state.db.collection('employees').onSnapshot(snap=>{ state.employees = snap.docs.map(d=>Object.assign({id:d.id}, d.data())); state.loaded.employees = true; if (state.clockRefresh) state.clockRefresh(); }, ()=>{ state.loaded.employees = true; });
@@ -2186,6 +2196,7 @@ async function placeCall(raw){
   if (PHONE.call){ toast('Finish the call you are on first.'); return; }
   if (!callsReady()){ toast('Calling is not set up yet.'); return; }
   if (!state.callInfo.myName){ askCallName(()=>placeCall(raw)); return; }
+  if (state.threads.some(t=>t.phone===to && t.stopped) && !window.confirm('They asked us to stop texting them. Call anyway?')) return;
   Object.assign(PHONE, {dir:'out', phone:to, live:false, pad:false, callId:'', call:{pending:true}}); drawPhone();
   try {
     const d = await phoneOn();
@@ -2219,14 +2230,15 @@ function drawPhone(){
   ].filter(Boolean));
 }
 function showCallCustomer(c){ closeSheet(); state.tab = 'customers'; state.cq = c.name; state.ctype = 'all'; state.cbracket = 'all'; state.openCustomer = c.id; renderTab(); window.scrollTo(0,0); }
-function askCallName(then){
-  const inp = h('input',{type:'text',value:state.callInfo.myName||'',autocomplete:'name',maxlength:'60'}), err = h('p',{class:'err'});
+// The same name signs an employee's texts.
+function askCallName(then, texting){
+  const inp = h('input',{type:'text',value:(texting ? state.textInfo : state.callInfo).myName||'',autocomplete:'name',maxlength:'60'}), err = h('p',{class:'err'});
   const save = h('button',{class:'btn primary',type:'button',onclick:async()=>{
     const n = inp.value.trim(); if (!n){ err.textContent = 'Type your name.'; return; }
     save.disabled = true;
-    try { await (await callsApi()).setName(n); state.callInfo.myName = n; closeSheet(); if (state.tab==='calls') renderList(); if (then) then(); } catch(e){ err.textContent = e.message; save.disabled = false; }
+    try { await (await callsApi()).setName(n); [state.callInfo, state.textInfo].forEach(i=>{ if (i) i.myName = n; }); closeSheet(); if (state.tab==='calls') renderList(); drawComposer(); if (then) then(); } catch(e){ err.textContent = e.message; save.disabled = false; }
   }},'Save');
-  openSheet('Your name on calls', h('div',{}, field('Your name', inp, 'Saved with each call you make or answer, so the team can see who it was.'), err, h('div',{class:'foot'}, save)));
+  openSheet(texting ? 'Your name on texts' : 'Your name on calls', h('div',{}, field('Your name', inp, texting ? 'Customers see it at the end of each text you send.' : 'Saved with each call you make or answer, so the team can see who it was.'), err, h('div',{class:'foot'}, save)));
 }
 
 function callRow(x, inCustomer){
@@ -2330,6 +2342,210 @@ function openCallSettings(back){
         : info.connected ? h('p',{class:'hint'},'Disconnecting gives the number back its earlier call settings. Texting settings are never changed.') : h('p',{class:'hint'},'Calls to the number will ring in Stockroom instead of wherever they go now. Texting settings are not changed.'),
       r.missing.length ? null : info.connected ? act('Disconnect the number','danger', async()=>{ if (!window.confirm('Stop calls to this number from ringing in Stockroom?')) throw new Error(''); await (await callsApi()).disconnect(); phoneOff(); await again(); })
         : act('Connect the number','primary', async()=>{ await (await callsApi()).connect(); await again(); if (ringHere()) phoneOn().catch(()=>{}); }));
+  }).catch(e=>{ box.replaceChildren(h('p',{class:'err'}, e.message)); });
+}
+
+/* ---------- the texting Inbox ----------
+   Customers' texts on the company's Twilio number, through the texts runtime in js/backend.js (edge function
+   supabase/functions/texts). Employees answer straight from here. Who may be texted is decided in the database when a
+   text is sent; what this page says about it is only so people know before they write. */
+state.textInfo = null; state.threads = []; state.textView = 'all'; state.textQ = '';
+// What is open: the number, its texts, whether it may be texted, and the parts of the page that are redrawn in place.
+const TX = {root:null, phone:'', msgs:[], can:null, words:{}, about:{}, key:{}, photos:{}, busy:false, err:'', list:null, head:null, log:null, comp:null, compKey:'', load:0};
+const textsApi = () => window.claude.use('texts');
+const textsOn = () => !!(state.canWrite && state.textInfo && state.textInfo.enabled);
+const textsReady = () => textsOn() && state.textInfo.connected;
+const textsWaiting = () => textsOn() ? state.threads.filter(t=>t.unread>0 || (state.isAdmin && t.paused_at)).length : 0;
+const threadOf = p => state.threads.find(t=>t.phone===p) || null;
+// Someone calling or texting can have the same number as two customers, so this only names one when it is sure.
+const textWho = p => { const c = callCustomer(threadOf(p) || {phone:p}); return c ? c.name : showPhone(p); };
+async function startTexts(){
+  if (!state.canWrite) return;
+  try { state.textInfo = await (await textsApi()).status(); } catch(e){ state.textInfo = null; }
+  if (!textsOn()) return;
+  (await textsApi()).onChange(()=>{ clearTimeout(startTexts.t); startTexts.t = setTimeout(loadTexts, 250); });
+  await loadTexts(); renderTab();
+}
+async function loadTexts(){
+  const n = ++TX.load, p = TX.phone;
+  try {
+    const api = await textsApi(), threads = await api.threads(), t = threads.find(x=>x.phone===p);
+    const [msgs, can] = p ? await Promise.all([t ? api.messages(t.id) : [], api.permission(p)]) : [[], null];
+    if (n!==TX.load || p!==TX.phone) return;
+    state.threads = threads; TX.msgs = msgs; TX.can = can;
+    // Being looked at counts as read, but only while the page is really on screen.
+    if (t && t.unread && state.tab==='texts' && !document.hidden){ t.unread = 0; api.seen(p).catch(()=>{}); }
+  } catch(e){ return; }
+  syncTabCounts(); if (state.tab==='texts') drawTexts();
+}
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden && textsOn() && state.tab==='texts') loadTexts(); });
+function openTexts(phone){
+  closeSheet(); TX.phone = phone||''; TX.msgs = []; TX.can = null; TX.err = ''; TX.compKey = '';
+  if (state.tab!=='texts'){ state.tab = 'texts'; renderTab(); } else drawTexts();
+  if (!isDesk()) window.scrollTo(0,0);
+  loadTexts();
+}
+function renderTextsTab(){
+  const info = state.textInfo;
+  if (!info.connected){
+    TX.root = null;
+    host.append(h('div',{class:'row wide'}, h('div',{class:'hh',style:'margin:0 0 4px'}, 'Texting is not connected yet'),
+      h('p',{class:'hint',style:'margin:0 0 10px'}, state.isAdmin ? 'Connect '+showPhone(info.number)+' so texts arrive in Stockroom.' : 'Ask the owner to connect the phone number.'),
+      state.isAdmin ? h('button',{class:'btn primary',type:'button',onclick:()=>openTextSettings()},'Set up texting') : null));
+    return;
+  }
+  const q = h('input',{class:'search',type:'search',placeholder:'Search name, number or last text',value:state.textQ,autocomplete:'off','aria-label':'Search texts',oninput:e=>{ state.textQ = e.target.value; drawTextList(); }});
+  TX.list = h('div',{}); TX.head = h('div',{}); TX.log = h('div',{class:'txlog',role:'log','aria-label':'Conversation'}); TX.comp = h('div',{}); TX.compKey = '';
+  TX.conv = h('div',{class:'row wide txconv'}); TX.root = h('div',{class:'inbox'},
+    h('div',{class:'txlist'}, h('div',{class:'searchrow'}, q, h('button',{class:'btn primary',type:'button',onclick:openNewText},'New text')), TX.list,
+      h('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-top:12px'},
+        h('button',{class:'btn',type:'button',onclick:()=>askCallName(null, true)}, info.myName ? 'You are '+info.myName : 'Add your name'),
+        state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openTextSettings()},'Texting settings') : null)),
+    TX.conv);
+  host.append(TX.root); drawTexts();
+}
+function drawTexts(){
+  if (!TX.root || !TX.root.isConnected) return;
+  TX.root.classList.toggle('open', !!TX.phone); drawTextList();
+  if (!TX.phone){ TX.compKey = ''; TX.conv.hidden = !isDesk(); TX.conv.replaceChildren(h('p',{class:'empty'}, state.threads.length ? 'Pick a conversation.' : 'No texts yet. They show up here as soon as a customer texts '+showPhone(state.textInfo.number)+'.')); return; }
+  TX.conv.hidden = false;
+  if (!TX.conv.contains(TX.log)) TX.conv.replaceChildren(TX.head, TX.log, TX.comp);
+  drawTextHead(); drawTextLog(); drawComposer();
+}
+function drawTextList(){
+  const VIEWS = [['all','All',()=>true],['new','Unread',t=>t.unread>0 || !!t.paused_at]], q = state.textQ.trim().toLowerCase(), d = q.replace(/\D/g,'');
+  const list = state.threads.filter(VIEWS.find(v=>v[0]===state.textView)[2]).filter(t=>!q || textWho(t.phone).toLowerCase().includes(q) || t.last_body.toLowerCase().includes(q) || (d.length>=3 && t.phone.includes(d)));
+  TX.list.replaceChildren(h('div',{class:'chips'}, VIEWS.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textView===k),onclick:()=>{ state.textView = k; drawTextList(); }}, l))),
+    list.length ? h('div',{class:'row wide'}, list.map(t=>h('button',{class:'invrow',type:'button','aria-current':String(t.phone===TX.phone),onclick:()=>openTexts(t.phone)},
+      h('span',{class:'txname'}, h('b',{}, textWho(t.phone)), h('span',{class:'hint txsnip'+(t.unread ? ' un' : '')}, (t.last_dir==='out' ? 'Us: ' : '')+t.last_body)),
+      t.stopped ? h('span',{class:'badge b-out'},'Stopped') : t.paused_at ? h('span',{class:'badge b-bad'},'Check') : null,
+      h('span',{class:'hint'}, localDay(t.last_at)===localDay(nowIso()) ? new Date(t.last_at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : fmtDate(t.last_at)),
+      t.unread ? h('span',{class:'tbadge','aria-label':t.unread+' unread'}, String(t.unread)) : null)))
+      : h('p',{class:'empty'}, q || state.textView!=='all' ? 'Nothing here.' : 'No texts yet.'));
+}
+const TEXT_CAN = {agreed:['b-in','Agreed to texts'], replies:['b-q','Replies only'], stopped:['b-bad','Stopped'], paused:['b-bad','Paused'], no:['b-out','No texts'], bad:['b-out','Can\'t be texted']};
+function drawTextHead(){
+  const p = TX.phone, t = threadOf(p), c = callCustomer(t || {phone:p}), can = TX.can && TEXT_CAN[TX.can.state];
+  const invs = c ? invoicesFor(c.id).slice(0,3) : [], owed = c ? owedBy(c) : 0;
+  const btn = (label, fn, cls) => h('button',{class:'btn '+(cls||''),type:'button',onclick:fn}, label);
+  TX.head.replaceChildren(h('div',{class:'txhead'}, h('div',{}, h('b',{}, c ? c.name : showPhone(p)),
+        h('div',{class:'meta'}, c ? h('span',{}, showPhone(p)) : h('span',{},'Not a customer yet'), can ? h('span',{class:'badge '+can[0]}, can[1]) : null, c ? h('span',{}, owed>0.004 ? 'owes '+money(owed) : 'nothing owed') : null)),
+      h('div',{class:'txacts'}, btn('‹ All texts', ()=>openTexts(''), 'txback'), callsReady() && callNumber(p) ? btn('Call', ()=>placeCall(p)) : null, c ? btn('Customer', ()=>showCallCustomer(c)) : null,
+      t && !(c && t.customer_id===c.id && last10(c.phone)===last10(p)) ? btn(c ? 'Change customer' : 'Who is this?', ()=>openTextLink(p)) : null,
+      TX.can && !['stopped','bad'].includes(TX.can.state) && t ? btn('Stop texting', ()=>confirmSheet('Stop texting them?', 'Use this when '+textWho(p)+' asks not to be texted. Only they can undo it, by texting START to '+showPhone(state.textInfo.number)+'.', 'Stop texting', async()=>{
+        try { await (await textsApi()).block(p); closeSheet(); toast('They won\'t be texted again'); loadTexts(); return true; } catch(e){ toast(e.message); return false; } })) : null)),
+    invs.length ? h('div',{class:'chips txinvs',style:'margin-top:8px'}, invs.map(v=>h('button',{class:'chip',type:'button',onclick:()=>openInvoice(v.key)}, invNumber(v.key)+' · '+money(invTotal(v.key, v.total))+' · '+(payInfo(v.key, invTotalOf(v.key)).status==='paid' ? 'paid' : 'unpaid')))) : '');
+}
+const TEXT_ERR = {'21610':'They replied STOP', '30003':'Their phone is off or out of reach', '30004':'Their phone blocks our texts', '30005':'That number doesn\'t exist', '30006':'That number can\'t get texts (it may be a landline)',
+  '30007':'The carrier blocked it as spam', '30034':'The carriers have not approved our number yet', '21211':'That is not a real phone number', '21614':'That number can\'t get texts'};
+function textState(m){
+  if (m.direction==='in') return '';
+  if (m.status==='failed') return 'Not delivered. '+(TEXT_ERR[m.error_code] || 'Twilio error '+(m.error_code||'unknown'));
+  if (m.status==='unknown' || (m.status==='sending' && Date.now()-new Date(m.at)>120000)) return 'Not sure it went out. Check before sending it again';
+  return {sending:'Sending…', sent:'Sent', delivered:'Delivered'}[m.status] || m.status;
+}
+function drawTextLog(){
+  const el = TX.log, atEnd = el.scrollHeight-el.scrollTop-el.clientHeight<60 || el.dataset.phone!==TX.phone, top = el.scrollTop;
+  const rows = TX.msgs.map(m=>({at:m.at, el:()=>{ const st = textState(m); return h('div',{class:'bub '+(m.direction==='out' ? 'out' : 'in')+(m.status==='failed' ? ' bad' : '')},
+      (m.media||[]).map((x,n)=>textPhoto(m, x, n)), m.body || null, h('small',{}, [fmtDateTime(m.at), m.kind==='deal' ? 'deal' : '', st].filter(Boolean).join(' · '))); }}))
+    .concat((callsOn() ? state.calls : []).filter(x=>x.phone===TX.phone).map(x=>({at:x.started_at, el:()=>h('button',{class:'txcall',type:'button',onclick:()=>openCall(x.id)},
+      (x.direction==='in' ? 'They called' : 'We called')+' · '+(CALL_WORDS[x.status]||x.status)+(x.status==='completed' ? ' '+callLen(x.seconds) : '')+' · '+fmtDateTime(x.started_at))}))).sort((a,b)=>new Date(a.at)-new Date(b.at));
+  el.replaceChildren(...(rows.length ? rows.map(r=>r.el()) : [h('p',{class:'empty'}, TX.can ? 'No texts with this number yet.' : 'Loading…')]));
+  el.dataset.phone = TX.phone; el.scrollTop = atEnd ? el.scrollHeight : top;
+}
+// Photos are fetched through Stockroom once and kept while the page is open.
+function textPhoto(m, x, n){
+  if (!/^image\/(jpeg|png|gif|webp)$/.test(x.type)) return h('small',{}, 'Sent a file Stockroom can\'t show ('+(x.type||'unknown')+')');
+  const k = m.id+'/'+n, img = h('img',{alt:'Photo they sent'});
+  TX.photos[k] = TX.photos[k] || textsApi().then(a=>a.photo(m.id, n, x.type));
+  TX.photos[k].then(u=>{ const end = TX.log.scrollHeight-TX.log.scrollTop-TX.log.clientHeight<60; img.onload = ()=>{ if (end) TX.log.scrollTop = TX.log.scrollHeight; }; img.src = u; }).catch(()=>{ delete TX.photos[k]; img.replaceWith(h('small',{},'The photo could not be loaded')); });
+  return img;
+}
+// How many texts it is charged as: 160 plain characters, or 70 with an emoji or other special letters.
+function textParts(s){ const plain = /^[\x20-\x5f\x61-\x7e\n\r£¥èéùìòÇØøÅåÆæßÉ¤¡ÄÖÑÜ§¿äöñüà]*$/.test(s), n = s.length + (plain ? (s.match(/[\^{}\\[~\]|]/g)||[]).length : 0), one = plain ? 160 : 70, many = plain ? 153 : 67; return n<=one ? 1 : Math.ceil(n/many); }
+function drawComposer(){
+  if (!TX.root || !TX.root.isConnected || !TX.phone) return;
+  const p = TX.phone, info = state.textInfo, can = TX.can;
+  // Rebuilt only when something about it changed, so typing is never interrupted.
+  const key = [p, info.sending, info.myName, can && can.state, can && can.first, can && can.dealHours, state.isAdmin].join('|');
+  if (key===TX.compKey) return; TX.compKey = key;
+  const typing = TX.comp.contains(document.activeElement);
+  const say = (msg, ...more) => TX.comp.replaceChildren(h('p',{class:'hint',style:'margin:0'}, msg), ...more);
+  if (!can){ TX.comp.replaceChildren(); return; }
+  if (can.state==='bad') return say('Stockroom can only text numbers in the United States and Canada.');
+  if (can.state==='stopped') return say('They asked us to stop texting on '+fmtDate(can.since)+'. If they want texts again, they can text START to '+showPhone(info.number)+'.');
+  if (can.state==='paused') return say('It sounds like they asked us to stop texting, so texts to them are paused. '+(state.isAdmin ? 'Did they?' : 'An owner or admin has to look at it.'),
+    ...(state.isAdmin ? [h('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px'},
+      h('button',{class:'btn danger',type:'button',onclick:async()=>{ try { await (await textsApi()).block(p); loadTexts(); } catch(e){ toast(e.message); } }},'Yes, stop texting them'),
+      h('button',{class:'btn',type:'button',onclick:async()=>{ try { await (await textsApi()).unpause(p); loadTexts(); } catch(e){ toast(e.message); } }},'No, keep texting'))] : []));
+  if (can.state==='no') return say('They have not agreed to texts'+(can.since ? ', and it has been over 30 days since they texted us' : '')+'. They can tick the texting box in their order portal, or text '+showPhone(info.number)+' first.');
+  if (!info.sending) return say('Sending is off until the phone carriers approve our number. Texts still arrive here.');
+  if (!info.myName) return say('Add your name first, so the customer knows who is texting.', h('button',{class:'btn primary',type:'button',style:'margin-top:8px',onclick:()=>askCallName(null, true)},'Add your name'));
+  const tail = '\n- '+info.myName+', '+info.business+(can.first ? '\nReply STOP to opt out' : '');
+  const box = h('textarea',{rows:'3',maxlength:'1000',placeholder:'Write a text','aria-label':'Your text'}), foot = h('span',{class:'hint'}), err = h('p',{class:'err',role:'alert'}); box.value = TX.words[p]||'';
+  const deal = h('input',{type:'checkbox'}); deal.checked = TX.about[p]==='deal';
+  const send = h('button',{class:'btn primary',type:'button'},'Send');
+  const show = ()=>{ const w = box.value.trim(), n = textParts(w+tail); foot.textContent = 'Ends with “'+tail.trim().replace(/^- /,'').replace('\n','. ')+'”'+(w && n>1 ? ' · counts as '+n+' texts' : '');
+    const late = deal.checked && !can.dealHours; if (late) err.textContent = 'Deals can only be texted between 11 AM and 8 PM Eastern.'; else if (/^Deals can only/.test(err.textContent)) err.textContent = '';
+    send.disabled = TX.busy || !w || late; };
+  // A changed text is a new text; the same one tried again keeps its key, so it can't go out twice.
+  const changed = ()=>{ TX.words[p] = box.value; TX.about[p] = deal.checked ? 'deal' : 'reply'; delete TX.key[p]; err.textContent = ''; show(); };
+  box.addEventListener('input', changed); deal.addEventListener('change', changed);
+  const go = async()=>{
+    const w = box.value.trim(); if (!w || TX.busy || send.disabled) return;
+    TX.busy = true; send.textContent = 'Sending…'; box.readOnly = true; show(); err.textContent = '';
+    const id = TX.key[p] = TX.key[p] || crypto.randomUUID();
+    try {
+      const r = await (await textsApi()).send(id, p, w, deal.checked ? 'deal' : 'reply');
+      delete TX.words[p]; delete TX.about[p]; delete TX.key[p]; box.value = ''; deal.checked = false;
+      if (r.status==='failed'){ TX.words[p] = box.value = w; err.textContent = 'It did not go out. '+(TEXT_ERR[r.code] || 'Twilio error '+r.code)+'.'; }
+      else if (r.status==='unknown') err.textContent = 'Twilio did not answer, so it may or may not have gone out. Check before sending it again.';
+    } catch(e){ err.textContent = e.message; }
+    TX.busy = false; send.textContent = 'Send'; box.readOnly = false; show(); if (TX.phone===p) box.focus(); loadTexts();
+  };
+  send.addEventListener('click', go); box.addEventListener('keydown', e=>{ if (e.key==='Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); go(); } });
+  TX.comp.replaceChildren(box, h('div',{style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px'}, h('div',{style:'flex:1;min-width:180px'}, foot), send),
+    can.state==='agreed' ? h('label',{class:'chk'}, deal, h('span',{},'This is about new stock or a deal')) : h('p',{class:'hint',style:'margin:6px 0 0'}, 'They texted us but never agreed to texts, so only answer what they asked, until '+fmtDate(can.until)+'. No deals.'), err);
+  show(); if (typing) box.focus();
+}
+function openNewText(){
+  const q = h('input',{class:'search',type:'text',placeholder:'Name or phone number','aria-label':'Name or phone number to text',autocomplete:'off'}), hits = h('div',{}), err = h('p',{class:'err'});
+  const find = ()=>{ const v = q.value.trim().toLowerCase(), d = v.replace(/\D/g,''), n = callNumber(v); err.textContent = '';
+    hits.replaceChildren(...(n ? [h('button',{class:'invrow',type:'button',onclick:()=>openTexts(n)}, h('span',{class:'txname'}, textWho(n)), h('b',{}, showPhone(n)))] : v.length<2 ? [] : state.customers.filter(c=>callNumber(c.phone) && (String(c.name||'').toLowerCase().includes(v) || (d.length>=3 && String(c.phone).replace(/\D/g,'').includes(d)))).slice(0,8)
+      .map(c=>h('button',{class:'invrow',type:'button',onclick:()=>openTexts(callNumber(c.phone))}, h('span',{class:'txname'}, c.name), h('b',{}, showPhone(callNumber(c.phone))))))); };
+  q.addEventListener('input', find); q.addEventListener('keydown', e=>{ if (e.key==='Enter'){ const n = callNumber(q.value); if (n) openTexts(n); else err.textContent = 'Pick a customer, or type a full US phone number.'; } });
+  openSheet('New text', h('div',{}, h('p',{class:'hint'}, 'You can text people who agreed to texts, or who texted us in the last 30 days.'), q, hits, err));
+}
+function openTextLink(p){
+  const same = last10(p), custs = state.customers.slice().sort((a,b)=>(last10(b.phone)===same)-(last10(a.phone)===same) || String(a.name||'').localeCompare(String(b.name||''))), twins = custs.filter(y=>last10(y.phone)===same).length;
+  const sel = h('select',{}, h('option',{value:''},'Pick a customer'), custs.map(y=>h('option',{value:y.id}, y.name+(last10(y.phone)===same ? ' (same number)' : '')))), err = h('p',{class:'err'});
+  const go = h('button',{class:'btn primary',type:'button',onclick:async()=>{
+    if (!sel.value){ err.textContent = 'Pick a customer first.'; return; }
+    go.disabled = true;
+    try {
+      const y = state.customers.find(z=>z.id===sel.value);
+      await (await textsApi()).link(p, sel.value);
+      if (y && !y.phone) await write(()=>state.db.doc('customers/'+y.id).update({phone:showPhone(p), updatedAt:nowIso()}));
+      closeSheet(); toast('Texts and calls from '+showPhone(p)+' are on '+(y ? y.name : 'that customer')+'\'s page'); loadTexts(); if (callsOn()) loadCalls();
+    } catch(e){ err.textContent = e.message; go.disabled = false; }
+  }},'Link');
+  openSheet('Whose number is this?', h('div',{}, h('p',{class:'hint'}, showPhone(p)+(twins>1 ? ' is on '+twins+' customers. Pick the one who is texting.' : '')), field('Customer', sel, 'Their texts and calls, earlier ones too, go on that customer.'), err,
+    h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:()=>openCustomerForm({phone:showPhone(p)})},'Add as new customer'), go)));
+}
+function openTextSettings(back){
+  const info = state.textInfo, box = h('div',{}, h('p',{class:'hint'},'Checking…')), msg = h('p',{class:'err'});
+  const again = async()=>{ state.textInfo = await (await textsApi()).status(); openTextSettings(back); if (state.tab==='texts'){ TX.compKey = ''; TX.root = null; renderList(); } loadTexts(); };
+  const act = (label, cls, fn) => { const b = h('button',{class:'btn '+cls,type:'button',onclick:async()=>{ b.disabled = true; msg.textContent = ''; try { await fn(); } catch(e){ msg.textContent = e.message; b.disabled = false; } }}, label); return b; };
+  openSheet('Texting settings', h('div',{}, box, msg, back ? h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:back},'Back')) : null), {noFocus:true});
+  textsApi().then(a=>a.check()).then(r=>{
+    const c = r.campaign, line = (l, v, ok) => h('div',{style:'display:flex;justify-content:space-between;gap:12px;padding:5px 0'}, h('span',{class:'hint'}, l), h('span',{class:'badge '+(ok ? 'b-in' : 'b-q')}, v));
+    box.replaceChildren(h('div',{style:'font-weight:600'}, r.missing.length ? 'Twilio keys are missing' : info.connected ? 'Texts to '+showPhone(info.number)+' arrive in Stockroom' : 'Ready to connect '+showPhone(info.number)),
+      ...(r.missing.length ? [h('p',{class:'hint'},'Add these in Supabase, under Edge Functions → Secrets: '+r.missing.join(', '))] : [
+        line('Carrier approval', c==='VERIFIED' ? 'Approved' : c==='FAILED' ? 'Turned down' : c ? 'In review' : 'No registration found', c==='VERIFIED'),
+        line('Receiving', info.connected ? (r.receiving ? 'On' : 'Needs connecting again') : 'Off', r.receiving), line('Sending', info.sending ? 'On' : 'Off', info.sending),
+        h('p',{class:'hint'}, info.connected ? 'Disconnecting gives the number back its earlier texting settings. Calls are not changed.' : 'Texts to the number will arrive in Stockroom instead of wherever they go now. Calls are not changed, and nothing is sent.'),
+        h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'}, !info.connected || !r.receiving ? act(info.connected ? 'Connect again' : 'Connect the number','primary', async()=>{ await (await textsApi()).connect(); await again(); }) : null,
+          info.connected ? act('Disconnect the number','danger', async()=>{ if (!window.confirm('Stop texts to this number from arriving in Stockroom?')) throw new Error(''); await (await textsApi()).disconnect(); await again(); }) : null)]));
   }).catch(e=>{ box.replaceChildren(h('p',{class:'err'}, e.message)); });
 }
 
@@ -6588,7 +6804,7 @@ function openBrackets(){
 
 // after: what to open once it is saved (e.g. the invoice it was opened from); else the sheet just closes.
 function openCustomerForm(c, after){
-  const editing = !!c; const cu = c || {};
+  const cu = c || {}, editing = !!cu.id;     // a new customer can start with a phone number filled in
   const name = h('input',{type:'text',value:cu.name||'',autocomplete:'off',required:true});
   const type = typeSelect(); type.value = cu.type || '';
   const handle = h('input',{type:'text',value:cu.handle||'',placeholder:'@username',autocomplete:'off',autocapitalize:'off'});
@@ -6652,6 +6868,7 @@ function openExport(){
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openStockxSettings(()=>openExport())},'StockX settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openUpsSettings(()=>openExport())},'UPS shipping settings') : null,
       state.isAdmin && callsOn() ? h('button',{class:'btn',type:'button',onclick:()=>openCallSettings(()=>openExport())},'Calling settings') : null,
+      state.isAdmin && textsOn() ? h('button',{class:'btn',type:'button',onclick:()=>openTextSettings(()=>openExport())},'Texting settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openEmailSettings(()=>openExport())},'Email settings') : null,
       state.isAdmin ? h('button',{class:'btn',type:'button',onclick:()=>openCardPaySetup(()=>openExport())}, cardPayOn() ? 'Card payments (Stripe): on' : 'Card payments (Stripe)') : null,
       h('button',{class:'btn',type:'button',onclick:()=>saveCsv('sales-'+day+'.csv',[['Date','Invoice','SKU','Item','Quantity','Unit price','Total','Customer','Note']].concat(state.sales.map(s=>[s.at,s.invoiceNo||'',s.sku,s.name,s.qty,s.unitPrice,s.total,s.customerName,s.note])))},'Sales'))), {noFocus:true});
@@ -7101,6 +7318,7 @@ function renderCustomers(){
         h('div',{class:'acts'},
           h('button',{class:'btn primary',type:'button',onclick:()=>startInvoice(c.id)},'New invoice'),
           callsReady() && callNumber(c.phone) ? h('button',{class:'btn',type:'button',onclick:()=>placeCall(c.phone)},'Call') : null,
+          textsReady() && callNumber(c.phone) ? h('button',{class:'btn',type:'button',onclick:()=>openTexts(callNumber(c.phone))},'Text') : null,
           h('button',{class:'btn',type:'button',onclick:()=>openStatement(c)},'Statement'),
           h('button',{class:'btn',type:'button',onclick:()=>openCustomerForm(c)},'Edit'),
           h('button',{class:'btn danger',type:'button',onclick:()=>confirmSheet('Delete customer','Delete '+c.name+'? Their past sales stay in your sales history.','Delete customer',()=>write(async()=>{ await state.db.doc('customers/'+c.id).delete(); state.openCustomer = null; }))},'Delete'))) : null);
@@ -7203,6 +7421,8 @@ function openSaleCost(s){
 
 function renderList(){
   if (!host) return;
+  // The Inbox updates in place, so nobody loses what they are typing when something else in Stockroom changes.
+  if (state.tab==='texts' && TX.root && host.contains(TX.root) && textsReady()){ drawTexts(); return; }
   host.replaceChildren(); host.className = 'host-'+state.tab;
   document.body.classList.toggle('homewide', state.tab==='home' && !!state.homeWide);
   if (state.tab==='inventory'){ renderInventory(); syncCartButtons(); }
@@ -7213,6 +7433,7 @@ function renderList(){
   else if (state.tab==='purchases') renderPurchasing();
   else if (state.tab==='ups') renderUpsTab();
   else if (state.tab==='calls') renderCallsTab();
+  else if (state.tab==='texts') renderTextsTab();
   else if (state.tab==='portal') renderPortal();
   else if (state.tab==='sell') renderSellOffers();
   else if (state.tab==='accountant') renderAccountantTab();
@@ -7222,15 +7443,16 @@ function renderList(){
 function renderTab(){
   if (!state.isAdmin && ['reports','purchases','accountant','portal','sell'].includes(state.tab)) state.tab = 'inventory';
   if (state.tab==='ups' && !state.canWrite) state.tab = 'orders';
-  if (state.tab==='calls' && !callsOn()) state.tab = 'customers';
+  if ((state.tab==='calls' && !callsOn()) || (state.tab==='texts' && !textsOn())) state.tab = 'customers';
   /* Order portal and Sell to us are tabs of their own (in the sidebar on desktop, under More on phones) */
   if (state.tab==='reports' && state.rview==='portal'){ state.tab = 'portal'; state.rview = 'sales'; }
   if (state.tab==='purchases' && state.pview==='sell'){ state.tab = 'sell'; state.pview = 'list'; }
   if (state.tab==='accountant' && state.tiktokOn===false) state.tab = 'reports';
-  const more = $('#moreTab'); more.hidden = !state.isAdmin && !callsOn(); more.setAttribute('aria-selected', String(['calls','portal','sell','purchases','ups','accountant','reports'].includes(state.tab)));
+  const more = $('#moreTab'); more.hidden = !state.isAdmin && !callsOn() && !textsOn(); more.setAttribute('aria-selected', String(['calls','texts','portal','sell','purchases','ups','accountant','reports'].includes(state.tab)));
   document.querySelectorAll('.tabs button[data-tab]').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (['reports','purchases','portal','sell'].includes(b.dataset.tab)) b.hidden = !state.isAdmin;
     if (b.dataset.tab==='accountant') b.hidden = !(state.isAdmin && state.tiktokOn);
     if (b.dataset.tab==='calls') b.hidden = !callsOn();
+    if (b.dataset.tab==='texts') b.hidden = !textsOn();
     if (b.dataset.tab==='ups') b.hidden = !state.canWrite; });
   const view = $('#view'); view.replaceChildren();
   if (state.tab==='inventory'){
@@ -7254,14 +7476,14 @@ function renderTab(){
   renderList(); mountCartChrome(); syncTabCounts();
 }
 function syncTabCounts(){
-  [['portal', portalWaiting()], ['sell', sellWaiting()], ['calls', callsWaiting()]].forEach(([t,n])=>{ const c = document.querySelector('.tabs [data-tab="'+t+'"] .tcount'); if (c){ c.textContent = String(n); c.hidden = !n; } });
-  const m = document.querySelector('#moreTab .tcount'), n = portalWaiting() + sellWaiting() + callsWaiting();
+  [['portal', portalWaiting()], ['sell', sellWaiting()], ['calls', callsWaiting()], ['texts', textsWaiting()]].forEach(([t,n])=>{ const c = document.querySelector('.tabs [data-tab="'+t+'"] .tcount'); if (c){ c.textContent = String(n); c.hidden = !n; } });
+  const m = document.querySelector('#moreTab .tcount'), n = portalWaiting() + sellWaiting() + callsWaiting() + textsWaiting();
   if (m){ m.textContent = String(n); m.hidden = !n; }
 }
 /* phones: the bottom bar keeps the everyday tabs; More opens the rest */
-const MORE_TABS = ['calls','portal','sell','purchases','ups','accountant','reports'];
+const MORE_TABS = ['texts','calls','portal','sell','purchases','ups','accountant','reports'];
 function openMore(){
-  const counts = {portal:portalWaiting(), sell:sellWaiting(), calls:callsWaiting()};
+  const counts = {portal:portalWaiting(), sell:sellWaiting(), calls:callsWaiting(), texts:textsWaiting()};
   const list = MORE_TABS.map(t=>document.querySelector('.tabs [data-tab="'+t+'"]')).filter(b=>b && !b.hidden).map(b=>{
     const t = b.dataset.tab, label = t==='accountant' ? 'Accountant' : b.textContent.replace(/\d+$/,'').trim();
     return h('button',{class:'att billrow',type:'button','aria-current':t===state.tab ? 'page' : null,onclick:()=>{ closeSheet(); state.tab = t; renderTab(); window.scrollTo(0,0); }},

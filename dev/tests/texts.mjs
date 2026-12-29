@@ -113,13 +113,27 @@ try {
   await box.fill('New squishies just landed, $4 each'); await P.getByLabel('This is about new stock or a deal').check(); await send.click(); await log.getByText(/· deal ·/).waitFor();
   check((await sent()).at(-1).To === LEE, 'someone who agreed gets new stock and deals');
 
+  // The text list: who agreed, by customer type.
+  const person = (n, name, kind, phone) => `insert into auth.users(id, email) values ('00000000-0000-0000-0000-0000000001${n}', 'p${n}-${run}@x.test') on conflict do nothing;
+    insert into public.portal_accounts(company_id, user_id, email, name, phone, address, status, kind, sms_ok, sms_at, sms_wording) values ('${cid}', '00000000-0000-0000-0000-0000000001${n}', 'p${n}@x.test', '${name}', '${phone}', '1 Main Street', 'pending', '${kind}', true, now(), 'w');
+    insert into public.portal_sms_log(company_id, user_id, phone, ok, wording) values ('${cid}', '00000000-0000-0000-0000-0000000001${n}', '${phone}', true, 'w');`;
+  sql(person('01', 'Kai Stone', 'streamer', '201-555-0131') + person('02', 'Ana Bell', '', '201-555-0132'));
+  await P.locator('.txlist').getByRole('button', {name:'Text list', exact:true}).click(); await P.locator('.txlist .invrow', {hasText:'Kai Stone'}).waitFor();
+  const names = () => P.locator('.txlist .invrow b').allTextContents(), type = n => P.getByRole('group', {name:'Customer type'}).getByRole('button', {name:n}).click();
+  check((await names()).join() === 'Ana Bell,Kai Stone,Lee Park', 'the text list shows everyone who agreed, and not who only texted first');
+  await shot(P, 'text-list'); await type('Live streamer 1'); const kai = await names(); await type('Wholesale 1'); const lee = await names(); await type('Not set 1');
+  check(kai.join() === 'Kai Stone' && lee.join() === 'Lee Park' && (await names()).join() === 'Ana Bell', 'it can be narrowed by customer type');
+  await type('Everyone 3'); await text('+12015550131', 'STOP'); await P.locator('.txlist .invrow', {hasText:'Kai Stone'}).waitFor({state:'detached'}); check(true, 'STOP takes someone off the list by itself');
+  await convo('Ana Bell'); await box.waitFor(); check(true, 'tapping someone opens their conversation');
+  await P.locator('.txlist').getByRole('button', {name:'All', exact:true}).click();
+
   // Asking to stop, in their own words and with STOP.
   await convo('Dana Ruiz'); await box.fill('Half typed'); await text(DANA, 'Please don\'t text me anymore');
   await P.getByText(/It sounds like they asked us to stop/).waitFor(); check(await box.count() === 0, 'asking to stop in other words pauses texts');
   await shot(P, 'paused');
   await P.getByRole('button', {name:'No, keep texting'}).click(); await box.waitFor(); check(await box.inputValue() === 'Half typed', 'an owner can say they did not mean it');
   const n = (await sent()).length; await text(LEE, 'STOP'); await convo('Lee Park'); await P.getByText(/They asked us to stop texting on/).waitFor();
-  check(sql(`select sms_ok from public.portal_accounts where company_id = '${cid}'`) === 'f' && (await sent()).length === n, 'STOP blocks the number, turns their portal answer off, and Stockroom sends nothing back');
+  check(sql(`select sms_ok from public.portal_accounts where company_id = '${cid}' and user_id = '${uid}'`) === 'f' && (await sent()).length === n, 'STOP blocks the number, turns their portal answer off, and Stockroom sends nothing back');
   await text(LEE, 'start'); await box.waitFor(); check(await P.getByText('This is about new stock or a deal').count() === 0, 'START brings replies back, not deals');
 
   // The desktop and phone pictures.
@@ -127,6 +141,7 @@ try {
   await convo('Dana Ruiz'); await log.getByText('Try this').first().waitFor({state:SHOTS ? 'detached' : 'attached'}); await box.fill('It ships tomorrow, I\'ll send the tracking'); await P.waitForTimeout(400); await shot(P, 'inbox-desktop');
   const C2 = await mk({storageState:await ctx.storageState(), viewport:{width:390, height:844}}), Q = await page(C2, errs); Q.setDefaultTimeout(8000);
   await Q.goto(SITE); await Q.locator('#moreTab').waitFor(); await Q.waitForFunction(() => !document.querySelector('.tabs [data-tab="texts"]').hidden); await goTab(Q, /^Inbox/); await Q.locator('.txlist .invrow').first().waitFor(); await shot(Q, 'inbox-phone-list');
+  await Q.locator('.txlist').getByRole('button', {name:'Text list', exact:true}).click(); await Q.locator('.txlist .invrow', {hasText:'Ana Bell'}).waitFor(); await shot(Q, 'text-list-phone'); check(await Q.evaluate(() => document.documentElement.scrollWidth) <= 390, 'the text list fits a phone'); await Q.locator('.txlist').getByRole('button', {name:'All', exact:true}).click();
   await Q.locator('.txlist .invrow', {hasText:'Dana Ruiz'}).click(); await Q.getByLabel('Your text').waitFor(); await Q.waitForTimeout(300); await shot(Q, 'inbox-phone');
   check(await Q.locator('.txlist').isHidden() && await Q.evaluate(() => document.documentElement.scrollWidth) <= 390, 'on a phone the conversation has the screen to itself');
   await Q.getByRole('button', {name:/All texts/}).click(); check(await Q.locator('.txlist').isVisible(), 'and goes back to the list');

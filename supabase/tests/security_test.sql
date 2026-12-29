@@ -1108,6 +1108,9 @@ select t.ok((select state = 'agreed' from public.text_can((select a from tx), '+
 update public.portal_accounts set phone = '2015550177' where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b';
 select t.ok((select state = 'no' from public.text_can((select a from tx), '+12015550177')), 'texts: a changed phone number did not agree');
 select t.ok((select state = 'no' from public.text_can((select b from tx), '+19085557142')), 'texts: a yes to A is not a yes to B');
+set role authenticated; select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.ok((select count(*) = 1 and min(name) = 'Dana' from public.text_list((select a from tx)) where phone = '+19085557142'), 'texts: the text list shows who agreed, with the number they agreed for');
+reset role;
 -- Asking to stop in their own words, then STOP, then START.
 set role service_role;
 select public.text_in('+18625550100', 'SM2', '+19085557142', 'please don''t text me anymore');
@@ -1143,18 +1146,22 @@ select t.fails($$select * from public.text_claim((select a from tx), (select mik
 select t.fails($$select public.text_in('+18625550100', 'SMx', '+12015550188', 'START')$$, 'texts: a text cannot be made up from the app');
 select t.fails($$select public.text_result('00000000-0000-0000-0000-0000000000f3', '', 'delivered')$$, 'texts: what happened to a text cannot be written from the app');
 select t.fails($$select public.support_set_texting((select a from tx), true, '+18625550100', 'X', true)$$, 'texts: only support switches texting on');
+select t.ok(t.count('select * from public.text_list((select a from tx)) where phone = ''+19085557142''') = 0, 'texts: STOP takes someone off the text list');
 select t.works($$select public.text_link((select a from tx), '+19085557142', 'call-c2')$$, 'texts: staff link a number to a customer');
 select t.works($$select public.text_block((select a from tx), '201-555-0188')$$, 'texts: staff can block a number for someone who asks');
 select t.as_user('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com');
 select t.ok(t.count('select * from public.texts') = 0 and t.count('select * from public.text_threads') = 0, 'texts: viewers cannot read texts');
 select t.fails($$select * from public.text_permission((select a from tx), '+19085557142')$$, 'texts: viewers cannot see who agreed');
+select t.fails($$select * from public.text_list((select a from tx))$$, 'texts: viewers cannot see the text list');
 select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select * from public.text_list((select a from tx))$$, 'texts: another company cannot see A''s text list');
 select t.ok(t.count('select * from public.texts') = 0 and t.count('select * from public.text_threads') = 0, 'texts: another company cannot read A''s texts');
 select t.fails($$select public.text_block((select a from tx), '+19085557142')$$, 'texts: another company cannot block A''s numbers');
 select t.ok((select not enabled and number = '' from public.text_status((select b from tx))), 'texts: B does not have texting');
 reset role; set role anon;
 select t.fails($$select * from public.texts$$, 'texts: signed-out visitors cannot read texts');
 select t.fails($$select * from public.text_permission((select a from tx), '+19085557142')$$, 'texts: signed-out visitors cannot look up numbers');
+select t.fails($$select * from public.text_list((select a from tx))$$, 'texts: signed-out visitors cannot see the text list');
 reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

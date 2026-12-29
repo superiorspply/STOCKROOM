@@ -575,6 +575,8 @@ const runtime = {
       messages: async thread => (await rows(sb.from('texts').select('id, direction, body, media, kind, status, error_code, user_name, at')
         .eq('company_id', S.company.id).eq('thread_id', thread).order('at', {ascending:false}).limit(300))).reverse(),
       onChange: fn => window.addEventListener('stockroom:texts', fn),
+      // Everyone who agreed and may be texted now, one per number: {phone, agreed_at, name, shop, kind, customer_id}.
+      list: async () => await rpc('text_list') || [],
       // Whether a number may be texted: {state: agreed|replies|stopped|paused|no|bad, since, until, dealHours, first}.
       async permission(phone){ const r = (await rpc('text_permission', {phone_number:phone}) || [])[0] || {}; return {state:r.state || 'no', since:r.since, until:r.until, dealHours:!!r.deal_hours, first:!!r.first}; },
       // id is made up by the app and kept for a retry, so the same text never goes out twice.

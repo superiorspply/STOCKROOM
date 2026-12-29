@@ -102,8 +102,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .linkbtn{border:1px solid var(--line);border-radius:999px;padding:5px 13px;font-size:13px;font-weight:500;cursor:pointer;background:var(--surface)}
 
 main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
-#updateBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top,0px));z-index:60;display:flex;align-items:center;gap:10px;background:var(--surface2);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 14px;font-size:14px;box-shadow:0 10px 28px rgba(0,0,0,.5);max-width:calc(100vw - 32px)}
-#updateBar button{border:0;border-radius:999px;background:var(--accent);color:var(--accent-ink);font:inherit;font-weight:600;padding:6px 14px;cursor:pointer}
+#updateBar,#ringBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top,0px));z-index:60;display:flex;align-items:center;gap:10px;background:var(--surface2);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 14px;font-size:14px;box-shadow:0 10px 28px rgba(0,0,0,.5);max-width:calc(100vw - 32px)}
+#updateBar button,#ringBar button{border:0;border-radius:999px;background:var(--accent);color:var(--accent-ink);font:inherit;font-weight:600;padding:6px 14px;cursor:pointer}
+#ringBar{top:calc(66px + env(safe-area-inset-top,0px));width:max-content}
+#ringBar button{white-space:nowrap}   /* below the update bar, clear of the ringing phone */
 #updateBar .ub-x{background:transparent;color:var(--muted);padding:6px 8px;font-size:18px;line-height:1}
 .banner{max-width:720px;margin:0 auto;padding:0 16px}
 .banner div{background:var(--accent-soft);color:var(--ink);border:1px solid rgba(201,242,122,.35);border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:8px}
@@ -2121,12 +2123,43 @@ const callBadge = x => h('span',{class:'badge '+(x.status==='missed'||x.status==
 const ringHere = () => { try { return localStorage.getItem('stockroom_ring')!=='0'; } catch(e){ return true; } };
 async function startCalls(){
   if (!state.canWrite) return;
+  if (!startCalls.kept){
+    startCalls.kept = true; setInterval(keepPhone, 60000);
+    window.addEventListener('online', keepPhone); document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) keepPhone(); });
+    // The first tap anywhere lets the browser play the ringer.
+    for (const ev of ['pointerup','keydown']) document.addEventListener(ev, ()=>{ const a = ringAudio(); if (a && a.state!=='running') a.resume().then(ringBar, ()=>{}); }, true);
+  }
   try { state.callInfo = await (await callsApi()).status(); } catch(e){ state.callInfo = null; }
   if (!callsOn()) return;
-  (await callsApi()).onChange(()=>{ clearTimeout(startCalls.t); startCalls.t = setTimeout(loadCalls, 250); });
+  if (!startCalls.live){ startCalls.live = true; (await callsApi()).onChange(()=>{ clearTimeout(startCalls.t); startCalls.t = setTimeout(loadCalls, 250); }); }
   await loadCalls(); renderTab();
-  if (callsReady() && ringHere()) phoneOn();
+  if (callsReady() && ringHere()) phoneOn().catch(()=>{});
 }
+// Every minute, and when the page or the internet comes back: a Stockroom left open keeps ringing. It picks up a number
+// connected after this page was opened, and reconnects a phone that dropped off (the computer slept, its pass ran out).
+async function keepPhone(){
+  if (PHONE.call || PHONE.starting || navigator.onLine===false || !ringHere()) return;
+  if (!state.callInfo) return startCalls();
+  if (!callsOn()) return;
+  if (!callsReady()){
+    try { state.callInfo = await (await callsApi()).status(); } catch(e){ return; }
+    if (!callsReady()) return;
+    if (state.tab==='calls' && !document.querySelector('#modalRoot .sheet')) renderList();
+  }
+  if (PHONE.device && PHONE.device.state==='registered') return;
+  if (PHONE.status==='ready') phoneStatus('off');
+  phoneOn().catch(()=>{});
+}
+// Browsers keep a page silent until someone taps it, so a ringing phone would show without a sound: say so.
+const ringAudio = () => { try { return window.Twilio && Twilio.Device && Twilio.Device.audioContext || null; } catch(e){ return null; } };
+function ringBar(){
+  const a = ringAudio(), on = PHONE.status==='ready' && a && a.state!=='running', bar = document.getElementById('ringBar');
+  if (!on){ if (bar) bar.remove(); return; }
+  if (!bar) document.body.append(h('div',{id:'ringBar',role:'status'}, h('span',{},'Calls can\'t ring out loud here yet.'), h('button',{type:'button',onclick:askAlerts},'Turn on sound')));
+}
+// A notification for calls that come in while another tab or app is in front.
+const canAskAlerts = () => !!(window.Notification && Notification.permission==='default');
+function askAlerts(){ if (canAskAlerts()) try { Promise.resolve(Notification.requestPermission()).then(()=>phoneStatus(PHONE.status, PHONE.msg), ()=>{}); } catch(e){} }
 async function loadCalls(){
   try { state.calls = await (await callsApi()).list(); } catch(e){ return; }
   syncTabCounts();
@@ -2134,11 +2167,12 @@ async function loadCalls(){
   const a = document.activeElement;
   if (host && (state.tab==='calls' || (state.tab==='customers' && state.openCustomer)) && !document.querySelector('#modalRoot .sheet') && !(a && host.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) renderList();
 }
-function phoneStatus(status, msg){ PHONE.status = status; PHONE.msg = msg||''; const el = document.getElementById('phoneState'); if (el) el.replaceChildren(...phoneStateLine()); }
+function phoneStatus(status, msg){ PHONE.status = status; PHONE.msg = msg||''; const el = document.getElementById('phoneState'); if (el) el.replaceChildren(...phoneStateLine()); ringBar(); }
 function phoneStateLine(){
   const s = PHONE.status;
   return [h('span',{class:'badge '+(s==='ready' ? 'b-in' : s==='error' ? 'b-bad' : 'b-q')}, s==='ready' ? 'Ready' : s==='starting' ? 'Connecting…' : s==='error' ? 'Not connected' : 'Not ringing here'),
-    h('span',{class:'hint'}, s==='ready' ? 'Calls ring here while Stockroom is open.' : s==='error' ? PHONE.msg : s==='starting' ? '' : 'Calls ring on your team\'s other computers, then go to voicemail.')];
+    h('span',{class:'hint'}, s==='ready' ? 'Calls ring here while Stockroom is open.' : s==='error' ? PHONE.msg : s==='starting' ? '' : 'Calls ring on your team\'s other computers, then go to voicemail.'),
+    s==='ready' && canAskAlerts() ? h('button',{class:'btn',type:'button',onclick:askAlerts},'Show call alerts') : ''];
 }
 // Connects the browser phone. Asked for again while it is starting, everyone waits for the same start.
 function phoneOn(){
@@ -2150,13 +2184,15 @@ function phoneOn(){
     const api = await callsApi();
     if (PHONE.device){ try { PHONE.device.destroy(); } catch(e){} PHONE.device = null; }
     const d = new Twilio.Device(await api.token(), {logLevel:'silent', codecPreferences:['opus','pcmu'], closeProtection:'You are on a call. Leave anyway?', tokenRefreshMs:60000});
-    d.on('tokenWillExpire', async()=>{ try { d.updateToken(await api.token()); } catch(e){ phoneStatus('error', 'The phone lost its connection. Reload the page.'); } });
+    d.on('tokenWillExpire', async()=>{ try { d.updateToken(await api.token()); } catch(e){ if (PHONE.device===d) phoneStatus('error', 'The phone lost its connection. It tries again every minute.'); } });
     d.on('incoming', ringIn);
-    d.on('registered', ()=>phoneStatus('ready'));
+    d.on('registered', ()=>{ if (PHONE.device===d) phoneStatus('ready'); });
     d.on('unregistered', ()=>{ if (PHONE.device===d) phoneStatus('off'); });
-    d.on('error', e=>{ if (!PHONE.call) phoneStatus('error', phoneMsg(e)); });
+    d.on('error', e=>{ if (!PHONE.call && PHONE.device===d) phoneStatus('error', phoneMsg(e)); });
     PHONE.device = d;
-    await d.register(); phoneStatus('ready');
+    // Without the internet the SDK can wait forever, which would block every later try.
+    let t; try { await Promise.race([d.register(), new Promise((_, no)=>{ t = setTimeout(()=>no(new Error('The phone could not connect. It tries again every minute.')), 30000); })]); } finally { clearTimeout(t); }
+    phoneStatus('ready');
     return d;
   })();
   PHONE.starting.catch(e=>phoneStatus('error', phoneMsg(e))).finally(()=>{ PHONE.starting = null; });
@@ -2166,7 +2202,7 @@ function phoneOff(){ const d = PHONE.device; PHONE.device = null; if (d) try { d
 function phoneMsg(e){
   const c = e && e.code, t = String(e && (e.message || e.name) || '');
   if (c===31401 || c===31402 || c===31208 || /NotAllowed|Permission|UserMedia/i.test(t)) return 'Allow the microphone for this site in your browser, then try again.';
-  if (c===20104 || c===20101) return 'The phone\'s pass ran out. Reload the page.';
+  if (c===20104 || c===20101) return 'The phone\'s pass ran out. It tries again within a minute.';
   return t && !/^\w*Error$/.test(t) ? t : 'The phone could not connect. Check your internet and reload.';
 }
 function callEnded(){
@@ -2312,7 +2348,7 @@ function renderCallsTab(){
     num.addEventListener('input', find); num.addEventListener('keydown', e=>{ if (e.key==='Enter') placeCall(num.value); });
     const ring = h('input',{type:'checkbox'}); ring.checked = ringHere();
     ring.addEventListener('change', ()=>{ try { localStorage.setItem('stockroom_ring', ring.checked ? '1' : '0'); } catch(e){}
-      if (ring.checked){ phoneOn().catch(()=>{}); if (window.Notification && Notification.permission==='default') Notification.requestPermission().catch(()=>{}); } else if (!PHONE.call) phoneOff(); });
+      if (ring.checked){ phoneOn().catch(()=>{}); askAlerts(); } else if (!PHONE.call) phoneOff(); });
     host.append(h('div',{class:'row wide'},
       h('div',{class:'hh',style:'margin:0 0 8px'}, 'Call from '+showPhone(info.number)),
       h('div',{class:'searchrow'}, num, h('button',{class:'btn primary',type:'button',onclick:()=>placeCall(num.value)},'Call')), hits,

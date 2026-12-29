@@ -242,7 +242,7 @@ Employees make and answer calls on the company's Twilio number inside Stockroom.
 
 Customers' texts to the company's number arrive in **Inbox**, and employees answer from there under their own name. Stockroom only texts people who agreed on the order portal or who texted first, and stops as soon as someone replies STOP. It uses the same four Twilio secrets as phone calls.
 
-1. **Update the database.** In the **SQL Editor**, run [`supabase/migrations/20261230000000_texts.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261230000000_texts.sql).
+1. **Update the database.** In the **SQL Editor**, run [`supabase/migrations/20261230000000_texts.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261230000000_texts.sql), then [`20261231000000_text_list.sql`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/migrations/20261231000000_text_list.sql).
 2. **Deploy the function.** Deploy [`supabase/functions/texts/index.ts`](https://raw.githubusercontent.com/superiorspply/STOCKROOM/main/supabase/functions/texts/index.ts) as `texts`, with **Verify JWT** off, the same way as `calls`.
 3. **Switch on receiving.** In the SQL Editor: `select public.support_set_texting('<company id>', true, '+1XXXXXXXXXX', 'LEGAL BUSINESS NAME');`. Then in Stockroom: **Inbox → Set up texting → Connect the number**. This changes only the number's texting settings in Twilio, and **Disconnect the number** puts them back.
 4. **Set the HELP answer in Twilio.** In the number's Messaging Service, under **Opt-Out Management**, make the HELP reply name the business and say how to reach it. Twilio sends the STOP, START and HELP answers itself.

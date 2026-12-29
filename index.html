@@ -165,7 +165,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .pbtop{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.pbwho{display:grid;gap:2px;min-width:0}.pbwho b{font-size:18px;overflow-wrap:anywhere}#callTime{font-variant-numeric:tabular-nums;font-weight:600}
 .pbacts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.pbacts .btn{flex:1}.pbpad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px}
 .callrow{gap:10px;align-items:center}
-.inbox{display:grid;gap:14px}.inbox.open .txlist{display:none}.txlist .invrow{align-items:center;gap:10px}.txlist .row{padding:6px}.txlist .invrow{padding:10px 12px;border-top:0;border-radius:16px}.txlist .invrow[aria-current=true]{background:var(--accent-soft)}
+.inbox{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.txlist .chips{flex-wrap:wrap}.inbox.open .txlist{display:none}.txlist .invrow{align-items:center;gap:10px}.txlist .row{padding:6px}.txlist .invrow{padding:10px 12px;border-top:0;border-radius:16px}.txlist .invrow[aria-current=true]{background:var(--accent-soft)}
 .txsnip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.txsnip.un{color:var(--ink);font-weight:600}.txname{flex:1;min-width:0;text-align:left}
 .txconv textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1px solid var(--line2);border-radius:16px;padding:10px 13px;resize:vertical}.txconv[hidden]{display:none}.txconv{display:flex;flex-direction:column;min-width:0}.txhead{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}.txhead>div:first-child{flex:1;min-width:180px}.txhead b{font-size:18px;overflow-wrap:anywhere}.txacts{display:flex;gap:6px;flex-wrap:wrap}.txacts .btn,.txback{padding:7px 12px;font-size:14px;min-height:0}
 .txlog{display:flex;flex-direction:column;gap:8px;overflow:auto;max-height:52vh;min-height:140px;padding:12px 2px;margin:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
@@ -2350,6 +2350,7 @@ function openCallSettings(back){
    supabase/functions/texts). Employees answer straight from here. Who may be texted is decided in the database when a
    text is sent; what this page says about it is only so people know before they write. */
 state.textInfo = null; state.threads = []; state.textView = 'all'; state.textQ = '';
+state.textPeople = null; state.textType = 'all'; state.textPeopleErr = '';      // the text list and the customer type picked in it
 // What is open: the number, its texts, whether it may be texted, and the parts of the page that are redrawn in place.
 const TX = {root:null, phone:'', msgs:[], can:null, words:{}, about:{}, key:{}, photos:{}, busy:false, err:'', list:null, head:null, log:null, comp:null, compKey:'', load:0};
 const textsApi = () => window.claude.use('texts');
@@ -2377,6 +2378,12 @@ async function loadTexts(){
     if (t && t.unread && state.tab==='texts' && !document.hidden){ t.unread = 0; api.seen(p).catch(()=>{}); }
   } catch(e){ return; }
   syncTabCounts(); if (state.tab==='texts') drawTexts();
+  if (state.tab==='texts' && state.textView==='list') loadTextPeople();
+}
+// The text list: everyone who agreed to texts, worked out in the database with the same rule as sending.
+async function loadTextPeople(){
+  try { state.textPeople = await (await textsApi()).list(); state.textPeopleErr = ''; } catch(e){ state.textPeopleErr = e.message; }
+  if (state.tab==='texts' && TX.root && TX.root.isConnected) drawTextList();
 }
 document.addEventListener('visibilitychange', ()=>{ if (!document.hidden && textsOn() && state.tab==='texts') loadTexts(); });
 function openTexts(phone){
@@ -2412,16 +2419,29 @@ function drawTexts(){
   if (!TX.conv.contains(TX.log)) TX.conv.replaceChildren(TX.head, TX.log, TX.comp);
   drawTextHead(); drawTextLog(); drawComposer();
 }
+// The people on the text list by customer type: the type on their customer page, else the one they picked at sign-up.
+function textPeopleRows(q, d){
+  if (!state.textPeople) return [h('p',{class:state.textPeopleErr ? 'err' : 'empty'}, state.textPeopleErr || 'Loading…')];
+  const all = state.textPeople.map(p=>{ const c = callCustomer(p); return {phone:p.phone, at:p.agreed_at, name:c ? c.name : p.name || showPhone(p.phone), shop:p.shop, type:(c && ctypeLabel(c.type) ? c.type : ctypeLabel(p.kind) ? p.kind : '')}; })
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  const TYPES = [['all','Everyone']].concat(CTYPES, [['','Not set']]), count = k => k==='all' ? all.length : all.filter(p=>p.type===k).length;
+  const list = all.filter(p=>(state.textType==='all' || p.type===state.textType) && (!q || (p.name+' '+p.shop).toLowerCase().includes(q) || (d.length>=3 && p.phone.includes(d))));
+  return [h('div',{class:'chips',role:'group','aria-label':'Customer type'}, TYPES.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textType===k),onclick:()=>{ state.textType = k; drawTextList(); }}, l+' '+count(k)))),
+    list.length ? h('div',{class:'row wide'}, list.map(p=>h('button',{class:'invrow',type:'button','aria-current':String(p.phone===TX.phone),onclick:()=>openTexts(p.phone)},
+      h('span',{class:'txname'}, h('b',{}, p.name), h('span',{class:'hint txsnip'}, [p.shop!==p.name && p.shop, showPhone(p.phone), 'agreed '+fmtDate(p.at)].filter(Boolean).join(' · '))),
+      h('span',{class:'tbadge'}, ctypeLabel(p.type) || 'Not set'))))
+      : h('p',{class:'empty'}, all.length ? 'Nobody here.' : 'Nobody has agreed to texts yet. People are added when they tick the box on your order page.')];
+}
 function drawTextList(){
-  const VIEWS = [['all','All',()=>true],['new','Unread',t=>t.unread>0 || !!t.paused_at]], q = state.textQ.trim().toLowerCase(), d = q.replace(/\D/g,'');
+  const VIEWS = [['all','All',()=>true],['new','Unread',t=>t.unread>0 || !!t.paused_at],['list','Text list',()=>false]], q = state.textQ.trim().toLowerCase(), d = q.replace(/\D/g,'');
   const list = state.threads.filter(VIEWS.find(v=>v[0]===state.textView)[2]).filter(t=>!q || textWho(t.phone).toLowerCase().includes(q) || t.last_body.toLowerCase().includes(q) || (d.length>=3 && t.phone.includes(d)));
-  TX.list.replaceChildren(h('div',{class:'chips'}, VIEWS.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textView===k),onclick:()=>{ state.textView = k; drawTextList(); }}, l))),
-    list.length ? h('div',{class:'row wide'}, list.map(t=>h('button',{class:'invrow',type:'button','aria-current':String(t.phone===TX.phone),onclick:()=>openTexts(t.phone)},
+  TX.list.replaceChildren(h('div',{class:'chips'}, VIEWS.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textView===k),onclick:()=>{ state.textView = k; drawTextList(); if (k==='list') loadTextPeople(); }}, l))),
+    ...(state.textView==='list' ? textPeopleRows(q, d) : [list.length ? h('div',{class:'row wide'}, list.map(t=>h('button',{class:'invrow',type:'button','aria-current':String(t.phone===TX.phone),onclick:()=>openTexts(t.phone)},
       h('span',{class:'txname'}, h('b',{}, textWho(t.phone)), h('span',{class:'hint txsnip'+(t.unread ? ' un' : '')}, (t.last_dir==='out' ? 'Us: ' : '')+t.last_body)),
       t.stopped ? h('span',{class:'badge b-out'},'Stopped') : t.paused_at ? h('span',{class:'badge b-bad'},'Check') : null,
       h('span',{class:'hint'}, localDay(t.last_at)===localDay(nowIso()) ? new Date(t.last_at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : fmtDate(t.last_at)),
       t.unread ? h('span',{class:'tbadge','aria-label':t.unread+' unread'}, String(t.unread)) : null)))
-      : h('p',{class:'empty'}, q || state.textView!=='all' ? 'Nothing here.' : 'No texts yet.'));
+      : h('p',{class:'empty'}, q || state.textView!=='all' ? 'Nothing here.' : 'No texts yet.')]));
 }
 const TEXT_CAN = {agreed:['b-in','Agreed to texts'], replies:['b-q','Replies only'], stopped:['b-bad','Stopped'], paused:['b-bad','Paused'], no:['b-out','No texts'], bad:['b-out','Can\'t be texted']};
 function drawTextHead(){

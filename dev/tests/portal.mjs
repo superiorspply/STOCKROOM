@@ -57,7 +57,7 @@ try {
   await C.getByLabel('Phone').fill('(908) 555-0142');
   const agree = C.getByRole('checkbox', {name:WORDS, exact:true});
   check(!(await agree.isChecked()) && !(await C.getByRole('checkbox', {name:DEALS, exact:true}).isChecked()) && await C.locator('.smsok input').count() === 2, 'order texts and deals are two boxes with their exact wording, both empty');
-  check((await C.locator('header.top').innerText()).includes('SOLESPPLY CORP'), 'the sign-up page shows the business\'s legal name');
+  check((await C.locator('footer#legal').innerText()).includes('is run by SOLESPPLY CORP'), 'the sign-up page shows the business\'s legal name in its small print');
   check((await C.locator('.smsok a').evaluateAll(l => l.map(a => a.getAttribute('href')))).join() === 'privacy.html,terms.html', 'the Privacy Policy and Terms are linked by the box');
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your full shipping address.').waitFor({timeout:5000}); check(true, 'sign-up asks for a shipping address');
@@ -185,8 +185,8 @@ try {
   const W = await page(await context(b, {viewport:{width:390, height:844}, deviceScaleFactor:2, isMobile:true}), errs);
   await W.goto(SITE); await W.locator('#gate #bizinfo').waitFor({timeout:10000});
   const home = await W.locator('#gate').innerText();
-  check(['by SOLESPPLY CORP', 'About SOLESPPLY CORP', '999 Willow Grove Street, Hackettstown, NJ', '(862) 310-6969', 'Privacy Policy'].every(w => home.includes(w)), 'the home page says who runs it, signed out');
-  check((await (await fetch(SITE)).text()).includes('SOLESPPLY CORP runs this website'), 'and says so before anything loads');
+  check(['About Superiorspply', 'Superiorspply is run by SOLESPPLY CORP', '999 Willow Grove Street, Hackettstown, NJ', '(862) 310-6969', 'Privacy Policy'].every(w => home.includes(w)), 'the home page says who runs it, signed out');
+  check((await (await fetch(SITE)).text()).includes('Superiorspply is run by SOLESPPLY CORP'), 'and says so before anything loads');
   check(await W.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the home page fits a phone');
   if (SHOTS) await W.screenshot({path:SHOTS + '/home.png', fullPage:true});
   for (const [f, title, words] of [['privacy', 'Privacy Policy', ['SOLESPPLY CORP', 'We do not sell or share your SMS opt-in data or personal information with third parties for marketing purposes']],

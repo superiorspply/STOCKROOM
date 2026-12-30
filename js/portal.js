@@ -128,8 +128,9 @@ function smsField(){
 }
 async function loadSms(){
   const {data} = await sb.rpc('portal_sms', {key:KEY}); S.sms = data && data[0] || null;
-  // The business's legal name, so people (and the carriers) can see whose page this is.
-  const who = S.sms && S.sms.business; $('#legal').textContent = who ? who + ' · Wholesale orders' : 'Wholesale orders';
+  // The business's legal name, in small print at the bottom: the phone carriers check that it is on the page.
+  const who = S.sms && S.sms.business, shop = $('#cname').textContent; $('#legal').hidden = !who;
+  $('#legal').textContent = who ? '© ' + new Date().getFullYear() + ' ' + who + '. ' + shop + ' is run by ' + who + '.' : '';
 }
 // Where someone with an account sees their answers and changes them.
 function smsCard(){

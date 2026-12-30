@@ -893,7 +893,7 @@ let gateEl = null;
 function gate(...content){
   if (!gateEl){ gateEl = h('div', {id:'gate', role:'dialog', 'aria-modal':'true'}); document.body.append(gateEl); document.body.classList.add('locked'); }
   gateEl.replaceChildren(h('div', {class:'gbox'},
-    h('div', {class:'glogo'}, h('img', {src:'icons/icon.svg', alt:''}), h('div', {}, h('b', {}, 'Stockroom'), h('span', {}, 'by SOLESPPLY CORP · Inventory, orders and sales'))),
+    h('div', {class:'glogo'}, h('img', {src:'icons/icon.svg', alt:''}), h('div', {}, h('b', {}, 'Stockroom'), h('span', {}, 'Inventory, orders and sales for your business'))),
     content, bizInfo()));
   const f = gateEl.querySelector('input'); if (f && !gateEl.contains(document.activeElement)) f.focus();
 }

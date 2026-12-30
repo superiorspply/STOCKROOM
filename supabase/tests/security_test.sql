@@ -1010,6 +1010,52 @@ update public.docs set data = data || '{"cardPay":true}' where coll = 'invoices'
 set role service_role;
 select t.ok((select due = 48.93 from public.pay_lookup('tok_fee_test_0123456789abcdef')), 'pay: with Pay by card on, the link charges the total with the fee');
 reset role;
+-- ---------- an invoice's own link (invoice.html) ----------
+-- INV-V1: $40 of goods + $10 shipping + 3% fee = $51.50, $20 paid; the same customer still owes $15 on INV-V0. B has the same invoice number.
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'customers', 'cust-v', '{"name":"Vera Shop","phone":"9085550177","email":"vera@secret.test","addresses":[{"text":"9 Hidden Road"}]}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', x.id, x.d::jsonb from ids, (values
+  ('sv0', '{"invoiceNo":"INV-V0","customerId":"cust-v","name":"Old thing","total":15,"at":"2026-11-05T10:00:00.000Z"}'),
+  ('sv2', '{"invoiceNo":"INV-V1","customerId":"cust-v","customerName":"V","name":"Custom job","sku":"CUSTOM","custom":true,"qty":1,"unitPrice":10,"unitCost":7.77,"total":10,"at":"2026-12-05T10:00:01.000Z"}'),
+  ('sv1', '{"invoiceNo":"INV-V1","customerId":"cust-v","customerName":"V","name":"Squishy","sku":"SQ-1","size":"9","sizeType":"m","qty":24,"perCase":12,"casePrice":15,"unitPrice":1.25,"unitCost":7.77,"total":30,"soldBy":"Staff Sam","at":"2026-12-05T10:00:00.000Z"}')) x(id, d) where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'invoices', 'INV-V1', '{"viewToken":"view_test_0123456789abcdef","shipping":10,"cardFeePct":3,"carry":true,"cardPay":true,"payToken":"tok_view_test_0123456789abc","payLink":"https://square.link/own","note":"Thanks!","carrier":"UPS","tracking":"1Z999","shipStatus":"packed","payments":[{"method":"Zelle","amount":20,"at":"2026-12-06T10:00:00.000Z","note":"secret pay note"},{"method":"Cash","amount":0}]}' from ids where k = 'A';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'sales', 'svb', '{"invoiceNo":"INV-V1","customerId":"cust-v","name":"B only thing","total":999,"at":"2026-10-01T10:00:00.000Z"}' from ids where k = 'B';
+insert into public.docs(company_id, coll, id, data) select v::uuid, 'settings', 'invoicing', '{"payLink":"https://usual.example/pay"}' from ids where k = 'A'
+  on conflict (company_id, coll, id) do update set data = public.docs.data || excluded.data;
+create function t.inv() returns jsonb language sql as $$ select public.invoice_view('view_test_0123456789abcdef') $$;
+grant execute on function t.inv() to anon;
+set role anon;
+select t.ok(t.inv()->>'company' = 'Acme Co' and t.inv()->>'no' = 'INV-V1' and t.inv()->>'customer' = 'Vera Shop' and t.inv()->>'date' = '2026-12-05T10:00:00.000Z' and t.inv()->>'note' = 'Thanks!', 'invoice link: anyone with the link sees the invoice');
+select t.ok((t.inv()->'subtotal', t.inv()->'shipping', t.inv()->'cardFee', t.inv()->'total', t.inv()->'paid', t.inv()->'balance')::text = '(40.00,10,1.50,51.50,20.00,31.50)', 'invoice link: the figures match the app');
+select t.ok(jsonb_array_length(t.inv()->'lines') = 2 and t.inv()#>>'{lines,0,name}' = 'Squishy' and (t.inv()#>>'{lines,0,casePrice}')::numeric = 15 and t.inv()#>>'{lines,1,sku}' = '' and jsonb_array_length(t.inv()->'payments') = 1, 'invoice link: its items in order, and its payments');
+select t.ok((t.inv()->>'due')::numeric = 46.5 and jsonb_array_length(t.inv()->'prev') = 1 and t.inv()#>>'{prev,0,no}' = 'INV-V0' and (t.inv()#>>'{prev,0,balance}')::numeric = 15, 'invoice link: the earlier balance is added when the invoice carries it');
+select t.ok(t.inv()::text !~* '7\.77|cost|908555|vera@|hidden road|"phone"|"email"|address|staff sam|secret pay note|cust-v|sv1', 'invoice link: never cost, contact details, staff, payment notes or ids');
+select t.ok(t.inv()::text !~ 'B only thing|999\.|svb', 'invoice link: another company''s invoice with the same number is not mixed in');
+select t.ok(t.inv()->>'tracking' = '' and t.inv()->>'carrier' = '', 'invoice link: no tracking before it is shipped');
+select t.ok(public.invoice_view('view_wrong_0123456789abcdef') is null and public.invoice_view('short') is null and public.invoice_view(null) is null and public.invoice_view('tok_view_test_0123456789abc') is null, 'invoice link: wrong or malformed links show nothing');
+select t.ok(t.inv()->>'payLink' = 'https://square.link/own' and t.inv()->>'payToken' = '', 'invoice link: the invoice''s own payment link comes first');
+reset role;
+update public.docs set data = data || '{"payLink":"","shipStatus":"shipped"}' where coll = 'invoices' and data->>'viewToken' = 'view_test_0123456789abcdef';
+set role anon;
+select t.ok(t.inv()->>'payLink' = '' and t.inv()->>'payToken' = 'tok_view_test_0123456789abc' and t.inv()->>'tracking' = '1Z999', 'invoice link: then Pay by card, and tracking once shipped');
+reset role;
+update public.docs set data = data || '{"cardPay":false}' where coll = 'invoices' and data->>'viewToken' = 'view_test_0123456789abcdef';
+set role anon;
+select t.ok(t.inv()->>'payLink' = 'https://usual.example/pay' and t.inv()->>'payToken' = '', 'invoice link: then the company''s usual link');
+reset role;
+update public.docs set data = data || '{"payLink":"javascript:alert(1)"}' where coll = 'invoices' and data->>'viewToken' = 'view_test_0123456789abcdef';
+set role anon;
+select t.ok(t.inv()->>'payLink' = 'https://usual.example/pay', 'invoice link: a payment link that is not a web link is never passed on');
+reset role;
+update public.docs set data = data || '{"carry":false,"cardPay":true,"payLink":"https://square.link/own","payments":[{"method":"Cash","amount":51.5}]}' where coll = 'invoices' and data->>'viewToken' = 'view_test_0123456789abcdef';
+set role anon;
+select t.ok((t.inv()->>'due')::numeric = 0 and t.inv()->'prev' = '[]' and t.inv()->>'payLink' = '' and t.inv()->>'payToken' = '', 'invoice link: a paid invoice has no way to pay again');
+reset role;
+delete from public.docs where coll = 'sales' and id in ('sv1','sv2');
+set role anon;
+select t.ok(t.inv() is null, 'invoice link: a deleted invoice shows nothing');
+reset role;
+delete from public.docs where id in ('sv0','svb','cust-v') or data->>'viewToken' = 'view_test_0123456789abcdef' or (coll = 'settings' and id = 'invoicing');
+drop function t.inv();
 -- Phone calls.
 reset role;
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);

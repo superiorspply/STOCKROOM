@@ -4,8 +4,8 @@
 // Deploy: Supabase dashboard -> Edge Functions -> deploy "texts" with this file (see SETUP.md), Verify JWT off
 // (Twilio has no Stockroom sign-in; its requests are checked by their signature instead).
 // Secrets: the same four as calls: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET.
-// Migration: 20261230000000_texts.sql. TWILIO_API_BASE (optional) points Twilio API calls at the dev server's stand-in.
-//   POST {action, company_id, ...} from the app, as the signed-in person: check, setup, disconnect, send, photo
+// Migrations: 20261230000000_texts.sql and, for text blasts, 20270102000000_text_blasts.sql. TWILIO_API_BASE (optional) points Twilio API calls at the dev server's stand-in.
+//   POST {action, company_id, ...} from the app, as the signed-in person: check, setup, disconnect, send, blast, photo
 //   POST ?hook=in|status from Twilio, signed with the Auth Token
 import { createClient } from "npm:@supabase/supabase-js@2.117.2";
 
@@ -79,6 +79,14 @@ async function findNumber(number: string) {
 }
 const receives = (f: { pn: Record<string, any>; service: Record<string, any> | null }) =>
   f.service && !f.service.use_inbound_webhook_on_number ? f.service.inbound_request_url === self("in") : f.pn.sms_url === self("in") && !f.pn.sms_application_sid;
+const BUDGET_MS = Number(env("TEXTS_TIME_BUDGET_MS")) || 60_000;      // one round of a blast; the app asks for the next
+// Twilio's reasons for refusing one number; any other refusal would hit everybody on a blast.
+const PERSON = ["21211", "21214", "21217", "21265", "21408", "21610", "21612", "21614"];
+// How long Twilio may keep trying to deliver a deal, in seconds: until 8 PM Eastern, 4 hours at most.
+function dealSeconds() {
+  const [h, m] = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()).split(":").map(Number);
+  return Math.max(60, Math.min(14400, (20 * 60 - h * 60 - m) * 60));
+}
 const STATUS: Record<string, string> = { delivered: "delivered", read: "delivered", undelivered: "failed", failed: "failed", canceled: "failed" };
 
 Deno.serve(async (req) => {
@@ -147,6 +155,26 @@ Deno.serve(async (req) => {
       if (error) throw new Fail(500, error.message);
     };
 
+    // Hands one claimed text to Twilio and saves the answer. halt: Twilio is refusing or not answering at all, not just this number.
+    const deliver = async (id: string, t: Record<string, string>, more: Record<string, string> = {}, tries = 1) => {
+      const post = () => twilio("POST", ACCOUNT() + "/Messages.json", {
+        To: t.to_number, From: t.from_number, Body: t.full_text, StatusCallback: self("status", "&id=" + id), ...(t.service_sid ? { MessagingServiceSid: t.service_sid } : {}), ...more,
+      });
+      let r = await post();
+      // Too many at once: Twilio did not take it, so trying again can't send it twice.
+      for (let n = 1; n < tries && r?.status === 429; n++) { await new Promise((ok) => setTimeout(ok, 1000 * n)); r = await post(); }
+      const j = r ? await r.json().catch(() => null) : null;
+      // No clear answer from Twilio: it may have gone out, so it is never sent again by itself.
+      const how = r?.ok && j?.sid ? STATUS[j.status] || "sent" : r && r.status >= 400 && r.status < 500 ? "failed" : "unknown";
+      const code = String((r?.ok ? j?.error_code : j?.code) || "");
+      const saved = await admin.rpc("text_result", { msg: id, msg_sid: r?.ok ? j?.sid || "" : "", how, code });
+      if (saved.error) console.error("texts result", saved.error);
+      const halt = how === "unknown" ? "Twilio is not answering, so the rest are waiting. Try again in a few minutes."
+        : r?.status === 429 ? "Twilio says we are sending too fast, so the rest are waiting. Try again in a few minutes."
+        : how === "failed" && !r?.ok && !PERSON.includes(code) ? "Twilio refused to send: " + (j?.message || "error " + r?.status) + ". The rest are waiting." : "";
+      return { how, code, halt };
+    };
+
     if (body.action === "check") {
       await require(true);
       const s = await settings();
@@ -199,16 +227,35 @@ Deno.serve(async (req) => {
       if (error) throw new Fail(error.code === "55000" ? 409 : ["42501", "22023"].includes(error.code) ? 403 : 500, error.message, error.code === "55000" ? "not_setup" : "refused");
       const t = (data || [])[0];
       if (!t) return reply(200, { ok: true, again: true });               // this very text was already sent
-      const r = await twilio("POST", ACCOUNT() + "/Messages.json", {
-        To: t.to_number, From: t.from_number, Body: t.full_text, StatusCallback: self("status", "&id=" + id), ...(t.service_sid ? { MessagingServiceSid: t.service_sid } : {}),
-      });
-      const j = r ? await r.json().catch(() => null) : null;
-      // No clear answer from Twilio: it may have gone out, so it is never sent again by itself.
-      const how = r?.ok && j?.sid ? STATUS[j.status] || "sent" : r && r.status >= 400 && r.status < 500 ? "failed" : "unknown";
-      const code = String((r?.ok ? j?.error_code : j?.code) || "");
-      const saved = await admin.rpc("text_result", { msg: id, msg_sid: r?.ok ? j?.sid || "" : "", how, code });
-      if (saved.error) console.error("texts result", saved.error);
+      const { how, code } = await deliver(id, t);
       return reply(200, { ok: how !== "failed", status: how, code });
+    }
+
+    // Sends a text blast (saved by text_blast_start) a few people at a time until nobody is left or the time is up.
+    if (body.action === "blast") {
+      await require(true);
+      needSecrets();
+      const { data: who } = await user.auth.getUser();
+      if (!who?.user) throw new Fail(401, "Sign in again.", "forbidden");
+      const id = clean(body.id), end = Date.now() + BUDGET_MS;
+      if (!UUID.test(id)) throw new Fail(400, "Missing id", "bad_request");
+      let stop = "";
+      const worker = async () => {
+        while (!stop && Date.now() < end) {
+          const { data, error } = await admin.rpc("text_blast_next", { cid, who: who.user!.id, blast: id });
+          if (error) { stop = stop || error.message; return; }
+          const t = (data || [])[0];
+          if (!t) return;
+          // Not delivered by then (a phone that is off): dropped, so a deal never arrives at night.
+          const r = await deliver(t.text_id, t, { ValidityPeriod: String(dealSeconds()) }, 4);
+          if (r.halt) stop = stop || r.halt;
+          if (r.halt && r.how === "failed") await admin.rpc("text_blast_requeue", { msg: t.text_id });
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      const { data: b } = await admin.from("text_blasts").select("stopped_at").eq("id", id).eq("company_id", cid).maybeSingle();
+      const { count } = await admin.from("text_blast_people").select("phone", { count: "exact", head: true }).eq("blast_id", id).eq("done", false);
+      return reply(200, { ok: !stop, error: stop, remaining: b && !b.stopped_at ? count || 0 : 0 });
     }
 
     if (body.action === "photo") {

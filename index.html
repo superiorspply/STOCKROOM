@@ -648,6 +648,15 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
 </header>
 <div class="banner" id="banner"></div>
 <main id="view"></main>
+<!-- Who runs this site. The phone carriers check it is here for signed-out visitors; js/backend.js moves it under the sign-in box. -->
+<section id="bizinfo" aria-label="About SOLESPPLY CORP" style="max-width:420px;margin:40px auto;padding:0 16px;font-size:14px;line-height:1.55;color:var(--muted,#9a9aa6)">
+  <b style="display:block;color:var(--ink,#f6f6f8);font-size:16px;margin:0 0 6px">About SOLESPPLY CORP</b>
+  SOLESPPLY CORP runs this website and sells wholesale products to stores, resellers and live streamers.
+  Wholesale customers can <a href="order.html?shop=superiorspply" style="color:var(--accent,#c9f27a)">sign up and order here</a>.
+  <address style="font-style:normal;margin:10px 0">999 Willow Grove Street, Hackettstown, NJ<br><a href="tel:+18623106969" style="color:inherit">(862) 310-6969</a><br><a href="mailto:superiorspply@gmail.com" style="color:inherit">superiorspply@gmail.com</a></address>
+  <a href="privacy.html" style="color:var(--accent,#c9f27a)">Privacy Policy</a> · <a href="terms.html" style="color:var(--accent,#c9f27a)">Terms &amp; Conditions</a>
+</section>
+<script>try{ if (Object.keys(localStorage).some(function(k){ return /^sb-.*-auth-token$/.test(k); })) document.getElementById('bizinfo').hidden = true; }catch(e){}</script>
 <button class="fab" id="fab"></button>
 <nav class="tabs" role="tablist">
   <div class="sidebrand" role="presentation"><img class="logo" alt="" width="44" height="44"><div><b>Stockroom</b><span>x Stockroom</span></div></div>
@@ -2422,15 +2431,16 @@ function drawTexts(){
 // The people on the text list by customer type: the type on their customer page, else the one they picked at sign-up.
 function textPeopleRows(q, d){
   if (!state.textPeople) return [h('p',{class:state.textPeopleErr ? 'err' : 'empty'}, state.textPeopleErr || 'Loading…')];
-  const all = state.textPeople.map(p=>{ const c = callCustomer(p); return {phone:p.phone, at:p.agreed_at, name:c ? c.name : p.name || showPhone(p.phone), shop:p.shop, type:(c && ctypeLabel(c.type) ? c.type : ctypeLabel(p.kind) ? p.kind : '')}; })
+  const all = state.textPeople.map(p=>{ const c = callCustomer(p); return {phone:p.phone, at:p.agreed_at, orders:p.orders, deals:p.deals, name:c ? c.name : p.name || showPhone(p.phone), shop:p.shop, type:(c && ctypeLabel(c.type) ? c.type : ctypeLabel(p.kind) ? p.kind : '')}; })
     .sort((a,b)=>a.name.localeCompare(b.name));
   const TYPES = [['all','Everyone']].concat(CTYPES, [['','Not set']]), count = k => k==='all' ? all.length : all.filter(p=>p.type===k).length;
-  const list = all.filter(p=>(state.textType==='all' || p.type===state.textType) && (!q || (p.name+' '+p.shop).toLowerCase().includes(q) || (d.length>=3 && p.phone.includes(d))));
-  return [h('div',{class:'chips',role:'group','aria-label':'Customer type'}, TYPES.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textType===k),onclick:()=>{ state.textType = k; drawTextList(); }}, l+' '+count(k)))),
+  const list = all.filter(p=>(state.textType==='all' || p.type===state.textType) && (!state.textDeals || p.deals) && (!q || (p.name+' '+p.shop).toLowerCase().includes(q) || (d.length>=3 && p.phone.includes(d))));
+  return [h('div',{class:'chips',role:'group','aria-label':'Customer type'}, TYPES.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textType===k),onclick:()=>{ state.textType = k; drawTextList(); }}, l+' '+count(k))),
+      h('button',{class:'chip',type:'button','aria-pressed':String(!!state.textDeals),onclick:()=>{ state.textDeals = !state.textDeals; drawTextList(); }}, 'Agreed to deals '+all.filter(p=>p.deals).length)),
     list.length ? h('div',{class:'row wide'}, list.map(p=>h('button',{class:'invrow',type:'button','aria-current':String(p.phone===TX.phone),onclick:()=>openTexts(p.phone)},
-      h('span',{class:'txname'}, h('b',{}, p.name), h('span',{class:'hint txsnip'}, [p.shop!==p.name && p.shop, showPhone(p.phone), 'agreed '+fmtDate(p.at)].filter(Boolean).join(' · '))),
+      h('span',{class:'txname'}, h('b',{}, p.name), h('span',{class:'hint txsnip'}, [p.shop!==p.name && p.shop, showPhone(p.phone), p.orders && p.deals ? 'orders and deals' : p.deals ? 'deals only' : 'orders only', 'agreed '+fmtDate(p.at)].filter(Boolean).join(' · '))),
       h('span',{class:'tbadge'}, ctypeLabel(p.type) || 'Not set'))))
-      : h('p',{class:'empty'}, all.length ? 'Nobody here.' : 'Nobody has agreed to texts yet. People are added when they tick the box on your order page.')];
+      : h('p',{class:'empty'}, all.length ? 'Nobody here.' : 'Nobody has agreed to texts yet. People are added when they tick a texting box on your order page.')];
 }
 function drawTextList(){
   const VIEWS = [['all','All',()=>true],['new','Unread',t=>t.unread>0 || !!t.paused_at],['list','Text list',()=>false]], q = state.textQ.trim().toLowerCase(), d = q.replace(/\D/g,'');
@@ -2443,7 +2453,7 @@ function drawTextList(){
       t.unread ? h('span',{class:'tbadge','aria-label':t.unread+' unread'}, String(t.unread)) : null)))
       : h('p',{class:'empty'}, q || state.textView!=='all' ? 'Nothing here.' : 'No texts yet.')]));
 }
-const TEXT_CAN = {agreed:['b-in','Agreed to texts'], replies:['b-q','Replies only'], stopped:['b-bad','Stopped'], paused:['b-bad','Paused'], no:['b-out','No texts'], bad:['b-out','Can\'t be texted']};
+const TEXT_CAN = {agreed:['b-in','Agreed to texts'], deals:['b-in','Deals only'], replies:['b-q','Replies only'], stopped:['b-bad','Stopped'], paused:['b-bad','Paused'], no:['b-out','No texts'], bad:['b-out','Can\'t be texted']};
 function drawTextHead(){
   const p = TX.phone, t = threadOf(p), c = callCustomer(t || {phone:p}), can = TX.can && TEXT_CAN[TX.can.state];
   const invs = c ? invoicesFor(c.id).slice(0,3) : [], owed = c ? owedBy(c) : 0;
@@ -2487,7 +2497,7 @@ function drawComposer(){
   if (!TX.root || !TX.root.isConnected || !TX.phone) return;
   const p = TX.phone, info = state.textInfo, can = TX.can;
   // Rebuilt only when something about it changed, so typing is never interrupted.
-  const key = [p, info.sending, info.myName, can && can.state, can && can.first, can && can.dealHours, state.isAdmin].join('|');
+  const key = [p, info.sending, info.myName, can && can.state, can && can.first, can && can.dealHours, can && can.deals, state.isAdmin].join('|');
   if (key===TX.compKey) return; TX.compKey = key;
   const typing = TX.comp.contains(document.activeElement);
   const say = (msg, ...more) => TX.comp.replaceChildren(h('p',{class:'hint',style:'margin:0'}, msg), ...more);
@@ -2498,12 +2508,12 @@ function drawComposer(){
     ...(state.isAdmin ? [h('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px'},
       h('button',{class:'btn danger',type:'button',onclick:async()=>{ try { await (await textsApi()).block(p); loadTexts(); } catch(e){ toast(e.message); } }},'Yes, stop texting them'),
       h('button',{class:'btn',type:'button',onclick:async()=>{ try { await (await textsApi()).unpause(p); loadTexts(); } catch(e){ toast(e.message); } }},'No, keep texting'))] : []));
-  if (can.state==='no') return say('They have not agreed to texts'+(can.since ? ', and it has been over 30 days since they texted us' : '')+'. They can tick the texting box in their order portal, or text '+showPhone(info.number)+' first.');
+  if (can.state==='no') return say('They have not agreed to texts'+(can.since ? ', and it has been over 30 days since they texted us' : '')+'. They can tick a texting box in their order portal, or text '+showPhone(info.number)+' first.');
   if (!info.sending) return say('Sending is off until the phone carriers approve our number. Texts still arrive here.');
   if (!info.myName) return say('Add your name first, so the customer knows who is texting.', h('button',{class:'btn primary',type:'button',style:'margin-top:8px',onclick:()=>askCallName(null, true)},'Add your name'));
   const tail = '\n- '+info.myName+', '+info.business+(can.first ? '\nReply STOP to opt out' : '');
   const box = h('textarea',{rows:'3',maxlength:'1000',placeholder:'Write a text','aria-label':'Your text'}), foot = h('span',{class:'hint'}), err = h('p',{class:'err',role:'alert'}); box.value = TX.words[p]||'';
-  const deal = h('input',{type:'checkbox'}); deal.checked = TX.about[p]==='deal';
+  const deal = h('input',{type:'checkbox'}); deal.checked = can.state==='deals' || (can.deals && TX.about[p]==='deal'); deal.disabled = can.state==='deals';
   const send = h('button',{class:'btn primary',type:'button'},'Send');
   const show = ()=>{ const w = box.value.trim(), n = textParts(w+tail); foot.textContent = 'Ends with “'+tail.trim().replace(/^- /,'').replace('\n','. ')+'”'+(w && n>1 ? ' · counts as '+n+' texts' : '');
     const late = deal.checked && !can.dealHours; if (late) err.textContent = 'Deals can only be texted between 11 AM and 8 PM Eastern.'; else if (/^Deals can only/.test(err.textContent)) err.textContent = '';
@@ -2517,15 +2527,18 @@ function drawComposer(){
     const id = TX.key[p] = TX.key[p] || crypto.randomUUID();
     try {
       const r = await (await textsApi()).send(id, p, w, deal.checked ? 'deal' : 'reply');
-      delete TX.words[p]; delete TX.about[p]; delete TX.key[p]; box.value = ''; deal.checked = false;
+      delete TX.words[p]; delete TX.about[p]; delete TX.key[p]; box.value = ''; deal.checked = can.state==='deals';
       if (r.status==='failed'){ TX.words[p] = box.value = w; err.textContent = 'It did not go out. '+(TEXT_ERR[r.code] || 'Twilio error '+r.code)+'.'; }
       else if (r.status==='unknown') err.textContent = 'Twilio did not answer, so it may or may not have gone out. Check before sending it again.';
     } catch(e){ err.textContent = e.message; }
     TX.busy = false; send.textContent = 'Send'; box.readOnly = false; show(); if (TX.phone===p) box.focus(); loadTexts();
   };
   send.addEventListener('click', go); box.addEventListener('keydown', e=>{ if (e.key==='Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); go(); } });
-  TX.comp.replaceChildren(box, h('div',{style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px'}, h('div',{style:'flex:1;min-width:180px'}, foot), send),
-    can.state==='agreed' ? h('label',{class:'chk'}, deal, h('span',{},'This is about new stock or a deal')) : h('p',{class:'hint',style:'margin:6px 0 0'}, 'They texted us but never agreed to texts, so only answer what they asked, until '+fmtDate(can.until)+'. No deals.'), err);
+  TX.comp.replaceChildren(...[box, h('div',{style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px'}, h('div',{style:'flex:1;min-width:180px'}, foot), send),
+    can.deals ? h('label',{class:'chk'}, deal, h('span',{},'This is about new stock or a deal')) : null,
+    can.state==='agreed' ? (can.deals ? null : h('p',{class:'hint',style:'margin:6px 0 0'}, 'They agreed to texts about their orders and questions only. No new stock or deals.'))
+      : can.state==='deals' ? h('p',{class:'hint',style:'margin:6px 0 0'}, 'They only agreed to texts about new stock and deals.')
+      : h('p',{class:'hint',style:'margin:6px 0 0'}, 'They texted us but never agreed to order texts, so only answer what they asked, until '+fmtDate(can.until)+'.'+(can.deals ? '' : ' No deals.')), err].filter(Boolean));
   show(); if (typing) box.focus();
 }
 function openNewText(){
@@ -3539,13 +3552,14 @@ const portalAccountOf = o => (state.portal && state.portal.accounts || []).find(
 const kindBadge = a => a && ctypeLabel(a.kind) ? h('span',{class:'tbadge'}, ctypeLabel(a.kind)) : null;
 // Whether a portal customer agreed to text messages (only for a business that offers them). Only a yes may be texted.
 const smsOffered = () => !!(state.portal && state.portal.settings && state.portal.settings.sms);
-const smsBadge = ok => smsOffered() ? h('span',{class:ok ? 'badge b-in' : 'badge b-out'}, ok ? 'Agreed to texts' : 'No texts') : null;
+const smsBadge = (ok, deals) => smsOffered() ? h('span',{class:ok || deals ? 'badge b-in' : 'badge b-out'}, ok && deals ? 'Agreed to texts and deals' : ok ? 'Agreed to texts' : deals ? 'Agreed to deals only' : 'No texts') : null;
+const smsDealsText = a => a.sms_deals_ok ? 'Agreed '+fmtDateTime(a.sms_deals_at) : 'No'+(a.sms_deals_at ? ' (answered '+fmtDateTime(a.sms_deals_at)+')' : ' (never asked)');
 const smsText = a => a.sms_ok ? 'Agreed to texts '+fmtDateTime(a.sms_at) : 'No texts'+(a.sms_at ? ' (answered '+fmtDateTime(a.sms_at)+')' : ' (never asked)');
 // On a customer's page: yes when any order portal account of theirs agreed.
 function customerSms(c){
   if (!smsOffered()) return null;
-  const as = state.portal.accounts.filter(a=>a.customer_id===c.id && a.status!=='blocked'), yes = as.filter(a=>a.sms_ok);
-  return h('div',{class:'meta',style:'margin-top:6px'}, smsBadge(yes.length>0), yes.map(a=>h('span',{}, fmtDateTime(a.sms_at)+' for '+(a.phone||'their number'))));
+  const as = state.portal.accounts.filter(a=>a.customer_id===c.id && a.status!=='blocked'), yes = as.filter(a=>a.sms_ok || a.sms_deals_ok);
+  return h('div',{class:'meta',style:'margin-top:6px'}, smsBadge(yes.some(a=>a.sms_ok), yes.some(a=>a.sms_deals_ok)), yes.map(a=>h('span',{}, fmtDateTime(a.sms_ok ? a.sms_at : a.sms_deals_at)+' for '+(a.phone||'their number'))));
 }
 const portalWho = a => a ? (a.shop ? a.shop+' · '+a.name : a.name) : 'Customer';
 // One "label: value" row on the portal sheets; a phone or email becomes a link.
@@ -3578,7 +3592,7 @@ function renderPortal(){
   if (pending.length){
     host.append(h('div',{class:'grp'}, 'Waiting for approval ', h('span',{}, String(pending.length))));
     host.append(h('div',{class:'row wide'}, pending.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
-      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a), smsBadge(a.sms_ok))),
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone, 'asked '+fmtDate(a.created_at)].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a), smsBadge(a.sms_ok, a.sms_deals_ok))),
       h('span',{class:'attc','aria-hidden':'true'},'›')))));
   }
   const f = state.pofilter || 'new';
@@ -3594,7 +3608,7 @@ function renderPortal(){
   if (others.length){
     host.append(h('div',{class:'grp'}, 'Customers ', h('span',{}, String(others.length))));
     host.append(h('div',{class:'row wide'}, others.map(a=>h('button',{class:'att billrow',type:'button',onclick:()=>openPortalAccount(a.user_id)},
-      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a), smsBadge(a.sms_ok))),
+      h('span',{class:'attl'}, h('span',{}, portalWho(a)), h('small',{}, [a.email, a.phone].filter(Boolean).join(' · ')), h('span',{class:'billbadges'}, paBadge(a), kindBadge(a), smsBadge(a.sms_ok, a.sms_deals_ok))),
       h('span',{class:'attc','aria-hidden':'true'},'›')))));
   }
 }
@@ -3667,7 +3681,7 @@ function openPortalAccount(userId, after){
   const line = portalLine;
   openSheet(portalWho(a), h('div',{style:'display:grid;gap:14px'},
     h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'}, paBadge(a), h('span',{class:'hint'}, 'Signed up '+fmtDate(a.created_at))),
-    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Signed up as', ctypeLabel(a.kind)), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), smsOffered() ? line('Texts', smsText(a)) : null, a.sms_ok && a.sms_wording ? line('Agreed to', a.sms_wording) : null, line('Ship to', (a.address||'').replace(/\n/g, ', '))),
+    h('div',{class:'row wide',style:'display:grid;gap:2px'}, line('Name', a.name), line('Shop', a.shop), line('Signed up as', ctypeLabel(a.kind)), line('Email', a.email, 'mailto:'+a.email), line('Phone', a.phone, a.phone ? 'tel:'+a.phone.replace(/[^\d+]/g,'') : null), smsOffered() ? line('Texts', smsText(a)) : null, a.sms_ok && a.sms_wording ? line('Agreed to', a.sms_wording) : null, smsOffered() ? line('New stock and deals', smsDealsText(a)) : null, a.sms_deals_ok && a.sms_deals_wording ? line('Agreed to deals', a.sms_deals_wording) : null, line('Ship to', (a.address||'').replace(/\n/g, ', '))),
     a.status!=='blocked' ? field('Their invoices go to', sel, 'Pick the customer in Stockroom this account orders as, or add them as a new customer. Their phone, email and shipping address are saved to the customer.') : null,
     a.status!=='blocked' ? typeBox : null,
     err,

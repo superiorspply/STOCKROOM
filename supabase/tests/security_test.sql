@@ -552,7 +552,8 @@ reset role;
 select t.ok((select not sms_ok from public.portal_accounts where name = 'Dan'), 'texts: a yes means nothing when the business does not offer texts');
 update public.portal_settings set sms_business = 'ACME CORP' where portal_key = 'acme-shop';
 set role authenticated;
-select t.ok((select wording = 'I agree to receive text messages from ACME CORP about my orders, questions, new stock and deals. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.' from public.portal_sms('acme-shop')), 'texts: the wording names the business');
+select t.ok((select wording = 'I agree to receive text messages from ACME CORP about my orders and questions. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.'
+  and deals_wording = 'I agree to receive marketing text messages from ACME CORP about new stock and deals. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.' and business = 'ACME CORP' from public.portal_sms('acme-shop')), 'texts: each kind has its own wording, naming the business');
 select public.portal_join('acme-shop', 'Dan', '', '(555) 555-2000', '2 Oak Ave, Dover, NJ 07801', '', true, 'I agree to anything');
 select t.ok((select not ok from public.portal_sms('acme-shop')), 'texts: a yes to other words does not count');
 select public.portal_join('acme-shop', 'Dan', '', '(555) 555-2000', '2 Oak Ave, Dover, NJ 07801', '', true, (select wording from public.portal_sms('acme-shop')), now() - interval '2 hours');
@@ -564,12 +565,20 @@ select public.portal_sms_set('acme-shop', false);
 select t.ok((select not ok from public.portal_sms('acme-shop')), 'texts: a customer can turn them off');
 select public.portal_sms_set('acme-shop', true, (select wording from public.portal_sms('acme-shop')));
 select t.ok((select ok from public.portal_sms('acme-shop')), 'texts: and on again');
+select t.ok((select ok and not deals_ok and deals_at is null from public.portal_sms('acme-shop')), 'texts: agreeing to order texts does not agree to deals');
+select t.fails($$select public.portal_sms_set('acme-shop', true, (select wording from public.portal_sms('acme-shop')), 'deals')$$, 'texts: deals need their own wording');
+select t.fails($$select public.portal_sms_set('acme-shop', true, (select wording from public.portal_sms('acme-shop')), 'other')$$, 'texts: only the two kinds exist');
+select public.portal_join('acme-shop', 'Dan', '', '(555) 555-2000', '2 Oak Ave, Dover, NJ 07801', '', null, '', null, true, (select deals_wording from public.portal_sms('acme-shop')));
+select t.ok((select ok and deals_ok from public.portal_sms('acme-shop')), 'texts: a deals yes at sign-up is saved, and the other answer kept');
+select public.portal_sms_set('acme-shop', false, '', 'deals');
+select t.ok((select ok and not deals_ok from public.portal_sms('acme-shop')), 'texts: deals can be turned off alone');
 select t.ok(t.count('select * from public.portal_sms_log') = 0, 'texts: customers cannot read the record of answers');
 select t.fails($$update public.portal_accounts set sms_ok = true$$, 'texts: customers cannot change the account directly');
 select t.fails($$select public.portal_sms_words((select v::uuid from ids where k='A'))$$, 'texts: the wording helper is not callable');
+select t.fails($$select public.portal_sms_deals_words((select v::uuid from ids where k='A'))$$, 'texts: nor the one for deals');
 reset role;
 select t.ok((select sms_ok and sms_wording like '%from ACME CORP about%' from public.portal_accounts where name = 'Dan'), 'texts: the account keeps the exact wording');
-select t.ok((select array_agg(ok order by id) = '{f,t,t,f,t}' and bool_and(phone = '(555) 555-2000' and (wording <> '') = ok) from public.portal_sms_log), 'texts: every answer is kept with its phone and wording');
+select t.ok((select array_agg(ok order by id) = '{f,t,t,f,t}' and bool_and(phone = '(555) 555-2000' and (wording <> '') = ok) from public.portal_sms_log where topic = 'orders') and (select array_agg(ok order by id) = '{t,f}' from public.portal_sms_log where topic = 'deals'), 'texts: every answer is kept with its phone and wording');
 set role anon;
 select t.fails($$select * from public.portal_sms_log$$, 'texts: signed-out visitors cannot read answers');
 select t.fails($$select public.portal_sms_set('acme-shop', false)$$, 'texts: signed-out visitors cannot change anything');
@@ -1104,12 +1113,27 @@ insert into public.portal_accounts(company_id, user_id, email, name, phone, addr
   select a, '00000000-0000-0000-0000-00000000000b', 'dana@x.test', 'Dana', '908.555.7142', '1 Main Street', 'approved', true, now(), 'words' from tx
   on conflict (company_id, user_id) do update set phone = excluded.phone, sms_ok = true;
 insert into public.portal_sms_log(company_id, user_id, phone, ok, wording) select a, '00000000-0000-0000-0000-00000000000b', '908.555.7142', true, 'words' from tx;
-select t.ok((select state = 'agreed' from public.text_can((select a from tx), '+19085557142')), 'texts: ticking the box counts, however the number was typed');
+select t.ok((select state = 'agreed' and deals_since is null from public.text_can((select a from tx), '+19085557142')), 'texts: ticking the box counts, however the number was typed');
+create or replace function public.text_deal_hours(t timestamptz default now()) returns boolean language sql stable set search_path = '' as 'select true';
+set role service_role;
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'New drop!', 'deal', gen_random_uuid())$$, 'texts: no deals to someone who only agreed to order texts');
+reset role;
+update public.portal_accounts set sms_deals_ok = true where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b';
+insert into public.portal_sms_log(company_id, user_id, phone, ok, wording, topic) select a, '00000000-0000-0000-0000-00000000000b', '908.555.7142', true, 'words', 'deals' from tx;
+set role service_role;
+select t.ok(exists (select 1 from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'New drop!', 'deal', '00000000-0000-0000-0000-0000000000fd')), 'texts: deals go to someone who agreed to deals');
+reset role;
+begin;
+update public.portal_accounts set sms_ok = false where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b';
+select t.ok((select state = 'deals' from public.text_can((select a from tx), '+19085557142')), 'texts: someone who only agreed to deals is known as that');
+set local role service_role;
+select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Your order', 'reply', gen_random_uuid())$$, 'texts: agreeing to deals only does not allow other texts');
+rollback;
 update public.portal_accounts set phone = '2015550177' where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b';
 select t.ok((select state = 'no' from public.text_can((select a from tx), '+12015550177')), 'texts: a changed phone number did not agree');
 select t.ok((select state = 'no' from public.text_can((select b from tx), '+19085557142')), 'texts: a yes to A is not a yes to B');
 set role authenticated; select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
-select t.ok((select count(*) = 1 and min(name) = 'Dana' from public.text_list((select a from tx)) where phone = '+19085557142'), 'texts: the text list shows who agreed, with the number they agreed for');
+select t.ok((select count(*) = 1 and min(name) = 'Dana' and bool_and(orders and deals) from public.text_list((select a from tx)) where phone = '+19085557142'), 'texts: the text list shows who agreed, with the number they agreed for');
 reset role;
 -- Asking to stop in their own words, then STOP, then START.
 set role service_role;
@@ -1123,8 +1147,9 @@ reset role; set role service_role;
 select public.text_in('+18625550100', 'SM3', '+19085557142', 'Stop.');
 reset role;
 select t.ok((select state = 'stopped' from public.text_can((select a from tx), '+19085557142')), 'texts: STOP blocks the number at once');
-select t.ok((select not sms_ok from public.portal_accounts where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b')
-  and (select not ok and wording = 'Replied STOP by text' from public.portal_sms_log where company_id = (select a from tx) order by id desc limit 1), 'texts: STOP turns their portal answer to no, with a line in its history');
+select t.ok((select not sms_ok and not sms_deals_ok from public.portal_accounts where company_id = (select a from tx) and user_id = '00000000-0000-0000-0000-00000000000b')
+  and (select count(*) = 2 from public.portal_sms_log where company_id = (select a from tx) and wording = 'Replied STOP by text')
+  and (select not ok and wording = 'Replied STOP by text' from public.portal_sms_log where company_id = (select a from tx) order by id desc limit 1), 'texts: STOP turns both portal answers to no, with a line in its history');
 set role service_role;
 select t.fails($$select * from public.text_claim((select a from tx), (select mike from tx), '+19085557142', 'Hi', 'reply', gen_random_uuid())$$, 'texts: nobody can text after STOP');
 select public.text_in('+18625550100', 'SM4', '+19085557142', 'one more thing');

@@ -6,7 +6,8 @@ import {execFileSync} from 'node:child_process';
 
 const SHOTS = process.env.SHOTS, results = [], errs = [];
 const sql = q => execFileSync('su', ['postgres', '-c', 'psql -q -X -v ON_ERROR_STOP=1 -tA -d ' + (process.env.DEV_DB || 'stockroom_dev')], {input:q, encoding:'utf8'}).trim();
-const WORDS = 'I agree to receive text messages from SOLESPPLY CORP about my orders, questions, new stock and deals. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.';
+const WORDS = 'I agree to receive text messages from SOLESPPLY CORP about my orders and questions. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.';
+const DEALS = 'I agree to receive marketing text messages from SOLESPPLY CORP about new stock and deals. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.';
 const check = (ok, msg) => { results.push((ok ? 'PASS ' : 'FAIL ') + msg); };
 const run = Date.now().toString(36), key = 'shop-' + run;
 const b = await browser();
@@ -55,7 +56,8 @@ try {
   await C.getByText('Add your phone number.').waitFor({timeout:5000}); check(true, 'sign-up asks for a phone number');
   await C.getByLabel('Phone').fill('(908) 555-0142');
   const agree = C.getByRole('checkbox', {name:WORDS, exact:true});
-  check(!(await agree.isChecked()), 'the text messages box has the exact wording and starts empty');
+  check(!(await agree.isChecked()) && !(await C.getByRole('checkbox', {name:DEALS, exact:true}).isChecked()) && await C.locator('.smsok input').count() === 2, 'order texts and deals are two boxes with their exact wording, both empty');
+  check((await C.locator('header.top').innerText()).includes('SOLESPPLY CORP'), 'the sign-up page shows the business\'s legal name');
   check((await C.locator('.smsok a').evaluateAll(l => l.map(a => a.getAttribute('href')))).join() === 'privacy.html,terms.html', 'the Privacy Policy and Terms are linked by the box');
   await C.getByRole('button', {name:'Create account'}).click();
   await C.getByText('Add your full shipping address.').waitFor({timeout:5000}); check(true, 'sign-up asks for a shipping address');
@@ -65,7 +67,7 @@ try {
   await C.getByText('waiting for approval').waitFor({timeout:10000});
   check(await C.getByText('Come back in about an hour').isVisible(), 'the waiting screen says to come back');
   check(true, 'a customer signs up and waits for approval');
-  check((await C.locator('.smscard').textContent()).includes('Text messages: Off'), 'signing up without ticking the box works and saves no');
+  check((await C.locator('.smscard').textContent()).includes('Order texts: Off · New stock and deals: Off'), 'signing up without ticking the boxes works and saves no');
 
   // Someone who agrees, has to confirm their email first, and comes back on another device.
   const D = await page(await context(b, {viewport:{width:390, height:844}, deviceScaleFactor:2, isMobile:true}), errs), mail = `confirm-${run}@shop.test`;
@@ -86,6 +88,7 @@ try {
   await E.getByRole('button', {name:'Sign in', exact:true}).click();
   await E.getByText('waiting for approval').waitFor({timeout:10000});
   const row = sql(`select sms_ok, sms_at between now() - interval '1 minute' and now(), sms_wording from public.portal_accounts where email = '${mail}'`);
+  check(sql(`select sms_deals_ok, sms_deals_wording from public.portal_accounts where email = '${mail}'`) === 'f|', 'agreeing to order texts leaves deals off');
   check(row === 't|t|' + WORDS, 'agreeing survives confirming the email on another device, with the time and exact wording (' + row.slice(0, 30) + ')');
   const peek = await C.evaluate(async () => {
     const c = window.STOCKROOM_CONFIG, sb = window.supabase.createClient(c.supabaseUrl, c.supabaseAnonKey);
@@ -157,26 +160,35 @@ try {
 
   // The customer turns texts on from My orders; their page in Stockroom follows.
   await C.locator('.smscard').getByRole('button', {name:'Change'}).click();
-  await C.getByRole('button', {name:'Turn on text messages'}).click();
-  await C.getByText('Tick the box to agree first.').waitFor({timeout:5000});
+  await C.locator('.sheet').getByRole('checkbox', {name:DEALS}).check();
+  await C.locator('.sheet').getByRole('button', {name:'Save'}).click();
+  await C.locator('.smscard', {hasText:'Order texts: Off · New stock and deals: On'}).waitFor({timeout:10000}); check(true, 'a customer turns on deals alone');
+  await C.locator('.smscard').getByRole('button', {name:'Change'}).click();
   await C.locator('.sheet').getByRole('checkbox', {name:WORDS}).check();
-  await C.getByRole('button', {name:'Turn on text messages'}).click();
-  await C.locator('.smscard', {hasText:'On'}).waitFor({timeout:10000}); check(true, 'a customer with an account turns texts on');
+  await C.locator('.sheet').getByRole('button', {name:'Save'}).click();
+  await C.locator('.smscard', {hasText:'Order texts: On · New stock and deals: On'}).waitFor({timeout:10000}); check(true, 'and order texts too');
   const custPage = async () => {
     await P.keyboard.press('Escape'); await P.getByRole('tab', {name:/^Order portal/}).click(); await P.getByRole('button', {name:'Refresh'}).click(); await P.waitForTimeout(1200);
     await P.getByRole('tab', {name:'Customers'}).click();
     const r = P.locator('.panel .row', {hasText:'Corner Shop'}); if (!(await r.locator('.det').count())) await r.locator('.r1').click();
     return r.locator('.det').textContent();
   };
-  check(/Agreed to texts/.test(await custPage()), 'the customer page in Stockroom shows Agreed to texts');
+  check(/Agreed to texts and deals/.test(await custPage()), 'the customer page in Stockroom shows both');
   if (SHOTS) await P.screenshot({path:SHOTS + '/customer.png'});
   await C.locator('.smscard').getByRole('button', {name:'Change'}).click();
-  await C.getByRole('button', {name:'Turn off text messages'}).click();
-  await C.locator('.smscard', {hasText:'Off'}).waitFor({timeout:10000});
+  await C.locator('.sheet').getByRole('checkbox', {name:WORDS}).uncheck(); await C.locator('.sheet').getByRole('checkbox', {name:DEALS}).uncheck();
+  await C.locator('.sheet').getByRole('button', {name:'Save'}).click();
+  await C.locator('.smscard', {hasText:'Order texts: Off · New stock and deals: Off'}).waitFor({timeout:10000});
   check(/No texts/.test(await custPage()), 'and No texts after they turn it off');
 
   // The two public pages, signed out and on a phone.
   const W = await page(await context(b, {viewport:{width:390, height:844}, deviceScaleFactor:2, isMobile:true}), errs);
+  await W.goto(SITE); await W.locator('#gate #bizinfo').waitFor({timeout:10000});
+  const home = await W.locator('#gate').innerText();
+  check(['by SOLESPPLY CORP', 'About SOLESPPLY CORP', '999 Willow Grove Street, Hackettstown, NJ', '(862) 310-6969', 'Privacy Policy'].every(w => home.includes(w)), 'the home page says who runs it, signed out');
+  check((await (await fetch(SITE)).text()).includes('SOLESPPLY CORP runs this website'), 'and says so before anything loads');
+  check(await W.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the home page fits a phone');
+  if (SHOTS) await W.screenshot({path:SHOTS + '/home.png', fullPage:true});
   for (const [f, title, words] of [['privacy', 'Privacy Policy', ['SOLESPPLY CORP', 'We do not sell or share your SMS opt-in data or personal information with third parties for marketing purposes']],
     ['terms', 'Terms & Conditions', ['SOLESPPLY CORP', 'SMS Terms', 'Message frequency varies', 'Message and data rates may apply', 'STOP', 'HELP', 'superiorspply@gmail.com', '(862) 310-6969']]]){
     await W.goto(SITE + f + '.html');

@@ -53,6 +53,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent-text)}
 .seg button{flex:1;border:0;background:none;padding:8px;border-radius:9px;font-weight:600;cursor:pointer;color:var(--muted)}
 .seg button[aria-selected=true]{background:var(--surface);color:var(--ink)}
 .smsok{margin:0 0 14px}
+.smsok label+label{margin-top:12px}
 .smsok label{display:flex;gap:10px;align-items:flex-start;cursor:pointer;font-size:13px;line-height:1.45}
 .smsok input{width:20px;height:20px;margin:0;flex:none;accent-color:var(--accent)}
 .smsok p{color:var(--muted);font-size:13px;margin:6px 0 0 30px}.smsok p a{color:var(--accent-text)}
@@ -129,7 +130,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent-text)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <div class="brand"><img id="logo" alt="" hidden><div><b id="cname">Wholesale orders</b><small>Wholesale orders</small></div></div>
+  <div class="brand"><img id="logo" alt="" hidden><div><b id="cname">Wholesale orders</b><small id="legal">Wholesale orders</small></div></div>
   <div class="tabs" id="tabs" hidden>
     <button class="tab" type="button" data-tab="shop" aria-pressed="true">Shop</button>
     <button class="tab" type="button" data-tab="orders" aria-pressed="false">My orders</button>

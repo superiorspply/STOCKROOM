@@ -2,6 +2,7 @@
 -- Uses the same rule as sending (text_can), so a STOP takes someone off it. Read only. Safe to run more than once.
 create index if not exists portal_sms_log_phone on public.portal_sms_log(company_id, public.text_phone(phone), id desc);
 
+drop function if exists public.text_list(uuid);   -- a later migration changes what it returns
 create or replace function public.text_list(cid uuid)
 returns table(phone text, agreed_at timestamptz, name text, shop text, kind text, customer_id text)
 language plpgsql stable security definer set search_path = '' as $$

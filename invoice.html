@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Your invoice</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icons/favicon-32.png">
+<style>
+:root{color-scheme:dark;--bg:#09090b;--surface:#131316;--ink:#f6f6f8;--muted:#9a9aa6;--line:#27272e;--accent:#c9f27a;--accent-hi:#d8f79a;--ok:#3ddc97;--bad:#ff6b6b}
+*{box-sizing:border-box}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);font:16px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-text-size-adjust:100%;padding:24px 16px}
+.card{width:100%;max-width:620px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:24px 20px;overflow-wrap:anywhere}
+.co{display:flex;align-items:center;gap:12px;font-weight:600;margin:0 0 18px}.co img{width:46px;height:46px;border-radius:12px;object-fit:cover;flex:none}
+h1{margin:0;font-size:24px;line-height:1.2;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:14px;margin:4px 0 20px}
+.amt{font-size:42px;font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:0}
+.lbl{color:var(--muted);font-size:14px;margin:4px 0 16px}
+.done{color:var(--ok);font-size:20px;font-weight:700;margin:0 0 4px}
+.btn{display:flex;flex-direction:column;width:100%;align-items:center;justify-content:center;border:0;border-radius:14px;padding:12px 16px;font:inherit;font-weight:700;font-size:17px;line-height:1.3;cursor:pointer;background:var(--accent);color:#0a0b08;min-height:52px;text-decoration:none;text-align:center}
+.btn:hover{background:var(--accent-hi)}.btn small{font-weight:500;font-size:12px;opacity:.75}
+section{border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
+h2{font-size:13px;font-weight:600;color:var(--muted);margin:0 0 6px}
+.l{display:flex;justify-content:space-between;gap:16px;padding:4px 0;font-size:15px}.l>span:first-child{min-width:0}.l>:last-child{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.item{padding:9px 0}.item b{font-weight:600;display:block}.item small{display:block;color:var(--muted);font-size:13px}
+.tot{font-weight:700;font-size:18px}.dim{color:var(--muted)}
+.txt{white-space:pre-line;margin:0;font-size:14px}.biz{color:var(--muted)}
+a.lnk{color:var(--accent);font-weight:600;font-size:14px}
+.msg{margin:0;color:var(--muted)}.msg.bad{color:var(--bad);margin-bottom:16px}
+.print{display:block;margin:16px auto 0;background:none;border:0;color:var(--muted);font:inherit;font-size:14px;text-decoration:underline;cursor:pointer;padding:8px}
+@media (min-width:600px){body{padding:48px 24px}.card{padding:34px 36px}}
+@media print{
+  :root{color-scheme:light;--bg:#fff;--surface:#fff;--ink:#0e0e11;--muted:#55555f;--line:#d5d5dc;--ok:#17744a}
+  body{padding:0}.card{max-width:none;border:0;padding:0}.btn,.print,a.lnk{display:none}.item,.l{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<main class="card" id="app" aria-live="polite"><p class="msg">Loading your invoice…</p></main>
+<noscript><p style="text-align:center">Turn on JavaScript to see your invoice.</p></noscript>
+<script src="config.js"></script>
+<script>
+// The link in an invoice text (invoices/<key>.viewToken). The token is the only key: invoice_view returns what the
+// customer may see of that one invoice, or null. Paying by card happens on pay.html.
+(function(){
+  const app = document.getElementById('app'), cfg = window.STOCKROOM_CONFIG || {};
+  const token = new URLSearchParams(location.search).get('i') || '';
+  const num = v => Number(v) || 0;
+  const money = n => (num(n) < 0 ? '-' : '') + '$' + Math.abs(Math.round(num(n) * 100) / 100).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const fmtN = n => num(n).toLocaleString('en-US');
+  const day = (iso, month) => { const d = new Date(iso); return iso && !isNaN(d) ? d.toLocaleDateString('en-US', {month:month || 'short', day:'numeric', year:'numeric'}) : ''; };
+  const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) if (k === 'class') e.className = v; else if (k === 'onclick') e.onclick = v; else e.setAttribute(k, v); for (const c of kids.flat()) if (c != null && c !== '') e.append(c); return e; };
+  const show = (...kids) => app.replaceChildren(...kids.filter(Boolean));
+  const row = (label, value, cls) => el('div', {class:'l ' + (cls || '')}, el('span', {}, label), el('span', {}, value));
+  const list = v => Array.isArray(v) ? v : [];
+
+  // The same wording as Stockroom's own invoices (lineName, casesOf, qtyText and eachPrice in index.html).
+  const SIZE_SHORT = {mens:"Men's", womens:"Women's", gs:'GS', ps:'PS', td:'TD'};
+  const lineName = s => s.size ? s.name + ' (' + (SIZE_SHORT[s.sizeType] ? SIZE_SHORT[s.sizeType] + ' ' : '') + 'Size ' + s.size + ')' : s.name || 'Item';
+  const casesOf = s => { const p = Math.trunc(num(s.perCase)), q = Math.trunc(num(s.qty)); return p > 1 && q > 0 && q % p === 0 ? q / p : 0; };
+  function item(s){
+    const c = casesOf(s), each = c ? (s.casePrice != null && s.casePrice !== '' ? num(s.casePrice) : num(s.unitPrice) * Math.trunc(num(s.perCase))) : num(s.unitPrice);
+    return el('div', {class:'l item'}, el('span', {}, el('b', {}, lineName(s)),
+      el('small', {}, c ? fmtN(c) + (c === 1 ? ' case' : ' cases') + ' (' + fmtN(s.qty) + ' pcs) × ' + money(each) + ' per case' : fmtN(s.qty) + ' × ' + money(each) + ' each'),
+      s.sku && s.sku !== 'CUSTOM' ? el('small', {}, s.sku) : null), el('span', {}, money(s.total)));
+  }
+  // Only http(s) links are used, like safeLink in index.html.
+  function safeLink(v){ const t = String(v || '').trim(); if (!t) return null; try { const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : 'https://' + t); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u : null; } catch(e){ return null; } }
+  function payButton(d){
+    if (/^[A-Za-z0-9_-]{24,80}$/.test(d.payToken || '')) return el('a', {class:'btn', href:'pay.html?t=' + encodeURIComponent(d.payToken)}, 'Pay ' + money(d.due) + ' by card');
+    const u = safeLink(d.payLink);
+    if (u) return el('a', {class:'btn', href:u.href, rel:'noopener noreferrer'}, 'Pay ' + money(d.due), el('small', {}, u.hostname.replace(/^www\./, '')));
+    return el('p', {class:'msg'}, 'Contact ' + (d.company || 'the seller') + ' to pay.');
+  }
+  function trackUrl(carrier, n){
+    const t = encodeURIComponent(n);
+    return carrier === 'USPS' ? 'https://tools.usps.com/go/TrackConfirmAction?tLabels=' + t : carrier === 'UPS' ? 'https://www.ups.com/track?tracknum=' + t : carrier === 'FedEx' ? 'https://www.fedex.com/fedextrack/?trknbr=' + t : '';
+  }
+  function render(d){
+    const owed = num(d.due) > 0.004, prev = list(d.prev), pays = list(d.payments), track = d.tracking ? trackUrl(d.carrier, d.tracking) : '';
+    document.title = 'Invoice ' + (d.no || '') + (d.company ? ' · ' + d.company : '');
+    show(
+      el('div', {class:'co'}, /^(data:image\/|https:\/\/)/i.test(d.logo || '') ? el('img', {src:d.logo, alt:''}) : null, el('span', {}, d.company || '')),
+      el('h1', {}, 'Invoice ' + (d.no || '')),
+      el('p', {class:'sub'}, [day(d.date, 'long'), d.customer].filter(Boolean).join(' · ')),
+      ...(owed ? [el('p', {class:'amt'}, money(d.due)), el('p', {class:'lbl'}, prev.length ? 'Total owed, with your earlier balance' : 'Balance due'), payButton(d)]
+        : [el('p', {class:'done'}, 'Paid in full. Thank you!'), el('p', {class:'msg'}, 'Nothing is owed on this invoice.')]),
+      el('section', {}, el('h2', {}, 'Items'), list(d.lines).map(item)),
+      el('section', {}, row('Subtotal', money(d.subtotal), 'dim'),
+        num(d.shipping) > 0 ? row('Shipping', money(d.shipping), 'dim') : null,
+        num(d.cardFee) > 0 ? row('Card fee (' + num(d.cardFeePct) + '%)', money(d.cardFee), 'dim') : null,
+        row('Total', money(d.total), 'tot'),
+        pays.map(p => row(['Paid', p.method, day(p.at)].filter(Boolean).join(' · '), '-' + money(p.amount), 'dim')),
+        !pays.length && num(d.paid) > 0.004 ? row('Paid', '-' + money(d.paid), 'dim') : null,
+        num(d.paid) > 0.004 && num(d.balance) > 0.004 ? row('Balance due', money(d.balance), 'tot') : null,
+        prev.map(v => row(['Earlier balance', v.no, day(v.at)].filter(Boolean).join(' · '), money(v.balance), 'dim')),
+        prev.length ? row('Total owed', money(d.due), 'tot') : null),
+      d.note ? el('section', {}, el('h2', {}, 'Note'), el('p', {class:'txt'}, d.note)) : null,
+      d.tracking ? el('section', {}, el('h2', {}, 'Tracking'), el('p', {class:'txt'}, [d.carrier, d.tracking].filter(Boolean).join(' ') + (d.trackStatus ? '\n' + d.trackStatus : '')),
+        track ? el('a', {class:'lnk', href:track, target:'_blank', rel:'noopener noreferrer'}, 'Track package') : null) : null,
+      d.business ? el('section', {}, el('p', {class:'txt biz'}, d.business)) : null,
+      el('button', {class:'print', type:'button', onclick:() => window.print()}, 'Print or save as PDF'));
+  }
+  const problem = (text, again) => show(el('p', {class:'msg bad'}, text), again ? el('button', {class:'btn', type:'button', onclick:load}, 'Try again') : null);
+  async function load(){
+    show(el('p', {class:'msg'}, 'Loading your invoice…'));
+    let d;
+    try {
+      const r = await fetch(cfg.supabaseUrl.replace(/\/$/, '') + '/rest/v1/rpc/invoice_view', {method:'POST', headers:{apikey:cfg.supabaseAnonKey, 'Content-Type':'application/json'}, body:JSON.stringify({token})});
+      if (!r.ok) throw new Error('http ' + r.status);
+      d = await r.json();
+    } catch(e){ return problem('Your invoice could not load. Check your connection and try again.', true); }
+    if (!d) return problem('This invoice link was not found. Ask for a new one.');
+    render(d);
+  }
+  if (!/^[A-Za-z0-9_-]{24,80}$/.test(token)) return problem('This invoice link is missing part of its address. Please use the full link you were sent.');
+  load();
+  // Coming back from paying with the browser's Back button shows what is owed now.
+  window.addEventListener('pageshow', e => { if (e.persisted) load(); });
+})();
+</script>
+</body>
+</html>

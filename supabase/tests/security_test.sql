@@ -1188,5 +1188,101 @@ select t.fails($$select * from public.texts$$, 'texts: signed-out visitors canno
 select t.fails($$select * from public.text_permission((select a from tx), '+19085557142')$$, 'texts: signed-out visitors cannot look up numbers');
 select t.fails($$select * from public.text_list((select a from tx))$$, 'texts: signed-out visitors cannot see the text list');
 reset role;
+-- Text blasts, on A's texting set-up above. The owner sends; deals are allowed at any hour here until the hours are checked.
+create temp table bl(k text primary key, ph text); grant select on bl to authenticated, anon, service_role;
+insert into bl values ('talks', '+19085550101'), ('deals', '+19085550102'), ('orders', '+19085550103'), ('stops', '+19085550104'), ('last', '+19085550107');
+insert into auth.users(id, email) select ('00000000-0000-0000-0000-0000000e' || right(ph, 4))::uuid, k || '@blast.test' from bl;
+insert into public.portal_accounts(company_id, user_id, email, name, phone, address, status, sms_ok, sms_at, sms_deals_ok, sms_deals_at)
+  select tx.a, ('00000000-0000-0000-0000-0000000e' || right(ph, 4))::uuid, k || '@blast.test', k, ph, '1 Main Street', 'approved', k in ('talks','orders'), now(), k <> 'orders', now() from bl, tx;
+insert into public.portal_sms_log(company_id, user_id, phone, ok, wording, topic)
+  select tx.a, ('00000000-0000-0000-0000-0000000e' || right(ph, 4))::uuid, ph, true, 'words', x.topic from bl, tx, (values ('orders'), ('deals')) x(topic)
+  where case x.topic when 'orders' then k in ('talks','orders') else k <> 'orders' end;
+create temp table bpeople as select jsonb_agg(jsonb_build_object('phone', p.ph, 'name', p.k) order by p.n) as v from (values
+  (1, 'talks', '(908) 555-0101'), (2, 'deals', '+19085550102'), (3, 'orders', '+19085550103'), (4, 'stops', '+19085550104'), (5, 'stopped', '+19085557142'), (6, 'never', '+12015550199'), (7, 'last', '+19085550107'), (8, 'talks again', '908.555.0101')) p(n, k, ph);
+grant select on bpeople to authenticated, anon, service_role;
+set role service_role; select public.text_in('+18625550100', 'SMb1', '+19085550101', 'Is my order ready?');
+reset role; set role authenticated; select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.fails($$select public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b1', 'New drop!', (select v from bpeople))$$, 'blasts: a name is needed first');
+select public.call_set_name((select a from tx), 'Dom');
+reset role; select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false); select public.support_set_texting((select a from tx), true, '+18625550100', 'ACME CORP', false);
+set role authenticated; select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.fails($$select public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b1', 'New drop!', (select v from bpeople))$$, 'blasts: none while sending is off');
+reset role; select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false); select public.support_set_texting((select a from tx), true, '+18625550100', 'ACME CORP', true);
+create or replace function public.text_deal_hours(t timestamptz default now()) returns boolean language sql stable set search_path = '' as 'select false';
+set role authenticated; select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.fails($$select public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b1', 'New drop!', (select v from bpeople))$$, 'blasts: none outside the hours for deals');
+reset role; create or replace function public.text_deal_hours(t timestamptz default now()) returns boolean language sql stable set search_path = '' as 'select true';
+set role authenticated; select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.fails($$select public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b1', '  ', (select v from bpeople))$$, 'blasts: an empty text is refused');
+select t.fails($$select public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b1', 'New drop!', '[]')$$, 'blasts: nobody picked is refused');
+select t.ok(public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b1', 'New drop!', (select v from bpeople)) = 7, 'blasts: the owner starts one, each number once');
+select t.ok(public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b1', 'Other words', '[{"phone":"+19085550109"}]') = 7
+  and (select count(*) = 1 and min(words) = 'New drop!' and min(total) = 7 from public.text_blast_list((select a from tx))), 'blasts: starting the same one twice changes nothing');
+select t.fails($$select * from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b1')$$, 'blasts: the sending step is only for the server');
+select t.fails($$select * from public.text_blasts$$, 'blasts: the table is not read directly');
+select t.fails($$insert into public.text_blast_people(blast_id, phone) values ('00000000-0000-0000-0000-0000000000b1', '+19085550109')$$, 'blasts: nobody is added to one from the app');
+reset role; create temp table sentb(n serial, to_number text, full_text text, id uuid); grant all on sentb to service_role; grant usage on sequence sentb_n_seq to service_role;
+create temp table was as select last_at, last_body, last_dir, unread from public.text_threads where phone = '+19085550101'; grant select on was to service_role;
+set role service_role;
+select t.fails($$select * from public.text_blast_next((select a from tx), (select mike from tx), '00000000-0000-0000-0000-0000000000b1')$$, 'blasts: staff cannot send one');
+select t.fails($$select * from public.text_blast_next((select b from tx), '00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-0000000000b1')$$, 'blasts: another company cannot send A''s');
+insert into sentb(to_number, full_text, id) select x.to_number, x.full_text, x.text_id from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b1') x;
+insert into sentb(to_number, full_text, id) select x.to_number, x.full_text, x.text_id from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b1') x;
+select public.text_in('+18625550100', 'SMb2', '+19085550104', 'STOP');
+insert into sentb(to_number, full_text, id) select x.to_number, x.full_text, x.text_id from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b1') x;
+insert into sentb(to_number, full_text, id) select x.to_number, x.full_text, x.text_id from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b1') x;
+select t.ok((select string_agg(right(to_number, 4), ',' order by n) = '0101,0102,0107' from sentb), 'blasts: only people who agreed to deals get it, once each, and a STOP halfway counts');
+select t.ok((select bool_and(full_text = E'New drop!\n- Dom, ACME CORP\nReply STOP to opt out') from sentb) and (select bool_and(x.body = s.full_text and x.kind = 'deal') from sentb s left join public.texts x on x.id = s.id), 'blasts: signed, and it always says how to stop');
+select t.ok((select (x.last_at, x.last_body, x.last_dir, x.unread) = (w.last_at, w.last_body, w.last_dir, w.unread) and x.unread = 1 from public.text_threads x, was w where x.phone = '+19085550101'), 'blasts: a waiting text stays unread and the conversation stays where it was');
+select t.ok((select last_at = 'epoch' from public.text_threads where phone = '+19085550102'), 'blasts: someone who only got a blast is not in the Inbox');
+select t.ok(not exists (select 1 from public.text_threads where phone in ('+19085550103', '+12015550199')) and not exists (select 1 from public.texts where body like 'New drop!%' and thread_id in (select id from public.text_threads where phone in ('+19085550104'))), 'blasts: nothing is saved for people who were passed over');
+insert into sentb(to_number, full_text, id) select x.to_number, x.full_text, x.text_id from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b1') x;
+select t.ok((select count(*) = 3 from sentb), 'blasts: when everyone had theirs, nothing more goes out');
+select public.text_in('+18625550100', 'SMb3', '+19085550102', 'I want two');
+select t.ok((select last_at > now() - interval '1 minute' and unread = 1 and last_body = 'I want two' from public.text_threads where phone = '+19085550102'), 'blasts: answering a blast brings them into the Inbox');
+select public.text_result((select id from sentb where n = 1), 'SMbo1', 'delivered'); select public.text_result((select id from sentb where n = 2), 'SMbo2', 'failed', '30006');
+select public.text_in('+18625550100', 'SMb4', '+19085550102', 'STOP');
+reset role; set role authenticated; select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok((select string_agg(name || ' ' || state, ',') = 'talks delivered,deals failed,orders skipped,stops skipped,stopped skipped,never skipped,last sending' and bool_and((state = 'skipped') = (reason <> '')) and max(error_code) = '30006'
+  from public.text_blast_who((select a from tx), '00000000-0000-0000-0000-0000000000b1')), 'blasts: the owner sees what happened to each person, and why some got nothing');
+select t.ok((select delivered = 1 and failed = 1 and sent = 1 and skipped = 4 and waiting = 0 and stops = 1 from public.text_blast_list((select a from tx))), 'blasts: the totals add up, with who replied STOP');
+-- Stop sending.
+select public.text_blast_start((select a from tx), '00000000-0000-0000-0000-0000000000b2', E'Part two', '[{"phone":"+19085550101"},{"phone":"+19085550107"}]');
+reset role; set role service_role;
+select t.ok((select count(*) = 1 from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b2')), 'blasts: a second one starts');
+create temp table held as select p.phone, p.text_id from public.text_blast_people p where p.blast_id = '00000000-0000-0000-0000-0000000000b2' and p.text_id is not null;
+select public.text_blast_requeue(text_id) from held;
+select t.ok((select bool_and(p.done) from public.text_blast_people p join held using (text_id)), 'blasts: a text that may have gone out is never put back');
+select public.text_result(text_id, '', 'failed', '20003') from held; select public.text_blast_requeue(text_id) from held;
+select t.ok((select not p.done and p.text_id is null from public.text_blast_people p join held h on h.phone = p.phone where p.blast_id = '00000000-0000-0000-0000-0000000000b2')
+  and not exists (select 1 from public.texts x join held h on h.text_id = x.id), 'blasts: someone Twilio did not take a text for waits again');
+select t.ok((select count(*) = 1 from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b2')), 'blasts: and gets it on the next try');
+reset role; set role authenticated; select t.as_user('00000000-0000-0000-0000-0000000000a1', 'staff@a.com');
+select t.fails($$select public.text_blast_start((select a from tx), gen_random_uuid(), 'Hi', (select v from bpeople))$$, 'blasts: staff cannot start one');
+select t.fails($$select * from public.text_blast_list((select a from tx))$$, 'blasts: staff cannot see them');
+select t.fails($$select * from public.text_blast_who((select a from tx), '00000000-0000-0000-0000-0000000000b2')$$, 'blasts: staff cannot see who got one');
+select t.fails($$select public.text_blast_stop((select a from tx), '00000000-0000-0000-0000-0000000000b2')$$, 'blasts: staff cannot stop one');
+select t.as_user('00000000-0000-0000-0000-0000000000a2', 'viewer@a.com');
+select t.fails($$select public.text_blast_start((select a from tx), gen_random_uuid(), 'Hi', (select v from bpeople))$$, 'blasts: viewers cannot start one');
+select t.fails($$select * from public.text_blast_list((select a from tx))$$, 'blasts: viewers cannot see them');
+select t.as_user('00000000-0000-0000-0000-00000000000b', 'owner@b.com');
+select t.fails($$select public.text_blast_start((select a from tx), gen_random_uuid(), 'Hi', (select v from bpeople))$$, 'blasts: another company cannot start one');
+select t.fails($$select * from public.text_blast_list((select a from tx))$$, 'blasts: another company cannot see them');
+select t.fails($$select * from public.text_blast_who((select a from tx), '00000000-0000-0000-0000-0000000000b2')$$, 'blasts: another company cannot see who got one');
+select t.fails($$select public.text_blast_stop((select a from tx), '00000000-0000-0000-0000-0000000000b2')$$, 'blasts: another company cannot stop one');
+select public.text_blast_stop((select b from tx), '00000000-0000-0000-0000-0000000000b2');
+select t.ok((select count(*) = 0 from public.text_blast_who((select b from tx), '00000000-0000-0000-0000-0000000000b2')), 'blasts: nor through its own company');
+select t.as_user('00000000-0000-0000-0000-00000000000a', 'owner@a.com');
+select t.ok((select waiting = 1 from public.text_blast_list((select a from tx)) where id = '00000000-0000-0000-0000-0000000000b2'), 'blasts: B''s try stopped nothing');
+select public.text_blast_stop((select a from tx), '00000000-0000-0000-0000-0000000000b2');
+select t.ok((select canceled = 1 and waiting = 0 from public.text_blast_list((select a from tx)) where id = '00000000-0000-0000-0000-0000000000b2'), 'blasts: Stop sending leaves out whoever was left');
+reset role; set role service_role;
+select t.ok((select count(*) = 0 from public.text_blast_next((select a from tx), '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b2')), 'blasts: and nothing goes out after that');
+reset role; set role anon;
+select t.fails($$select public.text_blast_start((select a from tx), gen_random_uuid(), 'Hi', (select v from bpeople))$$, 'blasts: signed-out visitors cannot start one');
+select t.fails($$select * from public.text_blast_list((select a from tx))$$, 'blasts: signed-out visitors cannot see them');
+select t.fails($$select * from public.text_blast_who((select a from tx), '00000000-0000-0000-0000-0000000000b2')$$, 'blasts: signed-out visitors cannot see who got one');
+select t.fails($$select public.text_blast_stop((select a from tx), '00000000-0000-0000-0000-0000000000b2')$$, 'blasts: signed-out visitors cannot stop one');
+reset role;
 select case when ok then 'PASS ' else 'FAIL ' end || msg from t.results order by n;
 select count(*) filter (where not ok) || ' failed of ' || count(*) from t.results;

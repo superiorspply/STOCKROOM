@@ -174,6 +174,7 @@ main{max-width:720px;margin:0 auto;padding:6px 16px 190px}
 .txcall{align-self:center;background:none;border:0;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;padding:4px 10px}
 @media (max-width:999px){.txlog{max-height:36vh;min-height:110px}.txinvs{display:none}}
 @media (min-width:1000px){.inbox{grid-template-columns:minmax(260px,340px) 1fr;align-items:start}.inbox.open .txlist{display:block}.txback{display:none}}
+.blastcols,.blastcol{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start}.blast [hidden]{display:none}.blast .invrow{align-items:center;gap:10px}.blastPrev{align-self:stretch}@media (min-width:1000px){.blastcols{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}}
 @media (min-width:1000px){#phoneBox{bottom:20px;right:20px}}
 .backdrop{position:fixed;inset:0;background:var(--backdrop);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--surface);border:1px solid var(--line);width:100%;max-width:520px;max-height:92%;overflow:auto;border-radius:28px 28px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);animation:up .18s ease-out}
@@ -667,6 +668,7 @@ details.sizes summary{cursor:pointer;color:var(--accent-text);font-weight:600;pa
   <button role="tab" data-tab="customers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .7 3.5 2.5 3.5 5.7"/></svg>Customers</button>
   <button role="tab" data-tab="calls" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h4l2 5-2.6 1.6a12 12 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg>Calls<span class="tcount" hidden></span></button>
   <button role="tab" data-tab="texts" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 20 17h-8l-5 4v-4H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 4Z"/><path d="M7.5 9h9M7.5 12.5h6"/></svg>Inbox<span class="tcount" hidden></span></button>
+  <button role="tab" data-tab="blast" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4h3.5L15 19V5L6.5 10Z"/><path d="M7 14l1.5 6h2.5L9.8 15.6M18 9a4.5 4.5 0 0 1 0 6M20.5 6.5a8 8 0 0 1 0 11"/></svg>Text blast</button>
   <button role="tab" data-tab="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>Orders</button>
   <button role="tab" data-tab="ups" class="mtab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6Z"/><path d="M8.5 10.5v3a2 2 0 0 0 4 0v-3M14.5 15.5v-5h1.5a1.5 1.5 0 0 1 0 3h-1.5"/></svg>UPS</button>
   <button role="tab" data-tab="sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2Z"/><path d="M9 8h6M9 12h6"/></svg>Sales</button>
@@ -2373,20 +2375,23 @@ async function startTexts(){
   if (!state.canWrite) return;
   try { state.textInfo = await (await textsApi()).status(); } catch(e){ state.textInfo = null; }
   if (!textsOn()) return;
-  (await textsApi()).onChange(()=>{ clearTimeout(startTexts.t); startTexts.t = setTimeout(loadTexts, 250); });
+  // One refresh at a time, and never put off while changes keep coming, as they do during a blast.
+  const later = ()=>{ startTexts.t = setTimeout(async()=>{ startTexts.again = false; await loadTexts(); startTexts.t = 0; if (startTexts.again) later(); }, 300); };
+  (await textsApi()).onChange(()=>{ startTexts.again = true; if (!startTexts.t) later(); });
   await loadTexts(); renderTab();
 }
 async function loadTexts(){
   const n = ++TX.load, p = TX.phone;
   try {
-    const api = await textsApi(), threads = await api.threads(), t = threads.find(x=>x.phone===p);
+    const api = await textsApi(), threads = await api.threads(); let t = threads.find(x=>x.phone===p);
+    if (p && !t){ t = await api.thread(p); if (t) threads.push(t); }
     const [msgs, can] = p ? await Promise.all([t ? api.messages(t.id) : [], api.permission(p)]) : [[], null];
     if (n!==TX.load || p!==TX.phone) return;
     state.threads = threads; TX.msgs = msgs; TX.can = can;
     // Being looked at counts as read, but only while the page is really on screen.
     if (t && t.unread && state.tab==='texts' && !document.hidden){ t.unread = 0; api.seen(p).catch(()=>{}); }
   } catch(e){ return; }
-  syncTabCounts(); if (state.tab==='texts') drawTexts();
+  syncTabCounts(); if (state.tab==='texts') drawTexts(); if (state.tab==='blast') loadBlast();
   if (state.tab==='texts' && state.textView==='list') loadTextPeople();
 }
 // The text list: everyone who agreed to texts, worked out in the database with the same rule as sending.
@@ -2394,7 +2399,7 @@ async function loadTextPeople(){
   try { state.textPeople = await (await textsApi()).list(); state.textPeopleErr = ''; } catch(e){ state.textPeopleErr = e.message; }
   if (state.tab==='texts' && TX.root && TX.root.isConnected) drawTextList();
 }
-document.addEventListener('visibilitychange', ()=>{ if (!document.hidden && textsOn() && state.tab==='texts') loadTexts(); });
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden && textsOn() && ['texts','blast'].includes(state.tab)) loadTexts(); });
 function openTexts(phone){
   closeSheet(); TX.phone = phone||''; TX.msgs = []; TX.can = null; TX.err = ''; TX.compKey = '';
   if (state.tab!=='texts'){ state.tab = 'texts'; renderTab(); } else drawTexts();
@@ -2429,10 +2434,11 @@ function drawTexts(){
   drawTextHead(); drawTextLog(); drawComposer();
 }
 // The people on the text list by customer type: the type on their customer page, else the one they picked at sign-up.
+const textPeopleList = () => (state.textPeople||[]).map(p=>{ const c = callCustomer(p); return {phone:p.phone, at:p.agreed_at, orders:p.orders, deals:p.deals, name:c ? c.name : p.name || showPhone(p.phone), shop:p.shop, type:(c && ctypeLabel(c.type) ? c.type : ctypeLabel(p.kind) ? p.kind : '')}; })
+    .sort((a,b)=>a.name.localeCompare(b.name));
 function textPeopleRows(q, d){
   if (!state.textPeople) return [h('p',{class:state.textPeopleErr ? 'err' : 'empty'}, state.textPeopleErr || 'Loading…')];
-  const all = state.textPeople.map(p=>{ const c = callCustomer(p); return {phone:p.phone, at:p.agreed_at, orders:p.orders, deals:p.deals, name:c ? c.name : p.name || showPhone(p.phone), shop:p.shop, type:(c && ctypeLabel(c.type) ? c.type : ctypeLabel(p.kind) ? p.kind : '')}; })
-    .sort((a,b)=>a.name.localeCompare(b.name));
+  const all = textPeopleList();
   const TYPES = [['all','Everyone']].concat(CTYPES, [['','Not set']]), count = k => k==='all' ? all.length : all.filter(p=>p.type===k).length;
   const list = all.filter(p=>(state.textType==='all' || p.type===state.textType) && (!state.textDeals || p.deals) && (!q || (p.name+' '+p.shop).toLowerCase().includes(q) || (d.length>=3 && p.phone.includes(d))));
   return [h('div',{class:'chips',role:'group','aria-label':'Customer type'}, TYPES.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textType===k),onclick:()=>{ state.textType = k; drawTextList(); }}, l+' '+count(k))),
@@ -2444,7 +2450,7 @@ function textPeopleRows(q, d){
 }
 function drawTextList(){
   const VIEWS = [['all','All',()=>true],['new','Unread',t=>t.unread>0 || !!t.paused_at],['list','Text list',()=>false]], q = state.textQ.trim().toLowerCase(), d = q.replace(/\D/g,'');
-  const list = state.threads.filter(VIEWS.find(v=>v[0]===state.textView)[2]).filter(t=>!q || textWho(t.phone).toLowerCase().includes(q) || t.last_body.toLowerCase().includes(q) || (d.length>=3 && t.phone.includes(d)));
+  const list = state.threads.filter(t=>t.last_at>'2000').filter(VIEWS.find(v=>v[0]===state.textView)[2]).filter(t=>!q || textWho(t.phone).toLowerCase().includes(q) || t.last_body.toLowerCase().includes(q) || (d.length>=3 && t.phone.includes(d)));
   TX.list.replaceChildren(h('div',{class:'chips'}, VIEWS.map(([k,l])=>h('button',{class:'chip',type:'button','aria-pressed':String(state.textView===k),onclick:()=>{ state.textView = k; drawTextList(); if (k==='list') loadTextPeople(); }}, l))),
     ...(state.textView==='list' ? textPeopleRows(q, d) : [list.length ? h('div',{class:'row wide'}, list.map(t=>h('button',{class:'invrow',type:'button','aria-current':String(t.phone===TX.phone),onclick:()=>openTexts(t.phone)},
       h('span',{class:'txname'}, h('b',{}, textWho(t.phone)), h('span',{class:'hint txsnip'+(t.unread ? ' un' : '')}, (t.last_dir==='out' ? 'Us: ' : '')+t.last_body)),
@@ -2567,7 +2573,7 @@ function openTextLink(p){
 }
 function openTextSettings(back){
   const info = state.textInfo, box = h('div',{}, h('p',{class:'hint'},'Checking…')), msg = h('p',{class:'err'});
-  const again = async()=>{ state.textInfo = await (await textsApi()).status(); openTextSettings(back); if (state.tab==='texts'){ TX.compKey = ''; TX.root = null; renderList(); } loadTexts(); };
+  const again = async()=>{ state.textInfo = await (await textsApi()).status(); openTextSettings(back); if (['texts','blast'].includes(state.tab)){ TX.compKey = ''; TX.root = BL.root = null; renderList(); } loadTexts(); };
   const act = (label, cls, fn) => { const b = h('button',{class:'btn '+cls,type:'button',onclick:async()=>{ b.disabled = true; msg.textContent = ''; try { await fn(); } catch(e){ msg.textContent = e.message; b.disabled = false; } }}, label); return b; };
   openSheet('Texting settings', h('div',{}, box, msg, back ? h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:back},'Back')) : null), {noFocus:true});
   textsApi().then(a=>a.check()).then(r=>{
@@ -2580,6 +2586,140 @@ function openTextSettings(back){
         h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'}, !info.connected || !r.receiving ? act(info.connected ? 'Connect again' : 'Connect the number','primary', async()=>{ await (await textsApi()).connect(); await again(); }) : null,
           info.connected ? act('Disconnect the number','danger', async()=>{ if (!window.confirm('Stop texts to this number from arriving in Stockroom?')) throw new Error(''); await (await textsApi()).disconnect(); await again(); }) : null)]));
   }).catch(e=>{ box.replaceChildren(h('p',{class:'err'}, e.message)); });
+}
+
+/* ---------- Text blast ----------
+   One text about new stock or a deal to many people at once (owners and admins), through the same texts runtime as the
+   Inbox. Only people who agreed to texts about new stock and deals are offered; the database checks each one again as
+   their text goes out (text_blast_next). The draft is kept in localStorage per company. */
+const BL = {root:null, d:null, id:'', list:null, open:true, who:false, find:false, sending:false, stop:false, err:'', note:''};
+const blastKey = () => 'stockroom_blast_'+((window.STOCKROOM && STOCKROOM.company && STOCKROOM.company.id) || '');
+const blastOn = () => state.isAdmin && textsOn();
+function blastDraft(){ if (!BL.d){ let d = null; try { d = JSON.parse(localStorage.getItem(blastKey()) || 'null'); } catch(e){} BL.d = Object.assign({words:'', type:'all', off:[], tier:'small'}, d || {}); } return BL.d; }
+const keepBlast = () => { try { localStorage.setItem(blastKey(), JSON.stringify(BL.d)); } catch(e){} };
+const peopleWord = n => n+' '+(n===1 ? 'person' : 'people');
+const blastPool = () => textPeopleList().filter(p=>p.deals);
+const blastPicked = () => { const d = blastDraft(); return blastPool().filter(p=>(d.type==='all' || p.type===d.type) && !d.off.includes(p.phone)); };
+const blastText = w => w+'\n- '+(state.textInfo.myName || 'Your name')+', '+state.textInfo.business+'\nReply STOP to opt out';
+setInterval(()=>{ if (state.tab==='blast' && !document.hidden && blastOn() && textsReady()) loadBlast(); }, 60000);     // so 11 AM and 8 PM are noticed
+async function loadBlast(){
+  try {
+    const api = await textsApi(), [people, list, own] = await Promise.all([api.list(), api.blasts(), api.permission(state.textInfo.number)]);
+    state.textPeople = people; BL.list = list; BL.open = own.dealHours; BL.note = '';
+  } catch(e){ BL.note = e.message; }
+  if (state.tab==='blast') drawBlast();
+}
+function renderBlastTab(){
+  if (!textsReady()){ BL.root = null; renderTextsTab(); return; }
+  const d = blastDraft();
+  BL.box = h('textarea',{rows:'6',maxlength:'1000',placeholder:'New squishies just landed…','aria-label':'Your text blast',oninput:()=>blastWrote()}); BL.box.value = d.words;
+  ['notice','to','names','find','prev','acts','past'].forEach(k=>{ BL[k+'El'] = h('div',{}); }); BL.foot = h('p',{class:'hint',style:'margin:6px 0 0'});
+  BL.q = h('input',{class:'search',type:'search',placeholder:'Search inventory','aria-label':'Search inventory',autocomplete:'off',oninput:()=>drawBlastFind()});
+  BL.nq = h('input',{class:'search',type:'search',placeholder:'Search people','aria-label':'Search people',autocomplete:'off',oninput:()=>drawBlastNames()});
+  BL.tier = h('select',{class:'sortsel','aria-label':'Prices to add',onchange:()=>{ d.tier = BL.tier.value; keepBlast(); drawBlastFind(); }}, [['small','Small prices'],['medium','Medium prices'],['large','Large prices'],['none','No prices']].map(([k,l])=>h('option',{value:k},l))); BL.tier.value = d.tier;
+  BL.findHits = h('div',{style:'max-height:280px;overflow:auto'}); BL.nameHits = h('div',{class:'blastList',style:'max-height:300px;overflow:auto'});
+  BL.findEl.append(h('div',{class:'blastFind',style:'margin-top:10px'}, h('div',{class:'searchrow'}, BL.q, BL.tier), BL.findHits)); BL.findEl.hidden = !BL.find;
+  BL.namesEl.append(BL.nq, h('div',{class:'foot',style:'margin:0 0 6px'}, h('button',{class:'btn',type:'button',onclick:()=>tickBlast(true)},'Tick all'), h('button',{class:'btn',type:'button',onclick:()=>tickBlast(false)},'Untick all')), BL.nameHits);
+  const step = (t, ...kids) => h('div',{class:'row wide',style:'display:block'}, h('div',{class:'hh',style:'margin:0 0 8px'}, t), ...kids);
+  BL.addBtn = h('button',{class:'btn',type:'button',onclick:()=>{ BL.find = !BL.find; BL.findEl.hidden = !BL.find; drawBlastFind(); if (BL.find) BL.q.focus(); }},'Add new stock');
+  BL.linkBtn = h('button',{class:'btn',type:'button',onclick:()=>blastAdd('Order here: '+state.portal.settings.url)},'Add order page link');
+  BL.root = h('div',{class:'blast'}, BL.noticeEl,
+    h('div',{class:'blastcols'}, h('div',{class:'txconv blastcol'}, step('Who gets it', BL.toEl, BL.namesEl), step('Your text', BL.box, h('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px'}, BL.addBtn, BL.linkBtn), BL.findEl)),
+      h('div',{class:'blastcol'}, step('What they see', BL.prevEl, BL.foot, BL.actsEl), BL.pastEl)));
+  host.append(BL.root); drawBlast(); loadBlast();
+  if (!state.portal) loadPortal(true).then(()=>{ if (BL.linkBtn) drawBlast(); });
+}
+// A changed text or list is a new blast; the same one tried again keeps its id, so nobody gets it twice.
+function blastWrote(){ BL.d.words = BL.box.value; BL.id = ''; BL.err = ''; keepBlast(); drawBlastPrev(); }
+function blastAdd(line){ const w = BL.box.value.replace(/\s+$/,''), t = (w ? w+'\n' : '')+line; if (t.length>1000){ toast('That is too long for one text.'); return; } BL.box.value = t; blastWrote(); }
+function blastWho(){ BL.id = ''; BL.err = ''; keepBlast(); drawBlast(); }
+function tickBlast(on){ const d = BL.d, ps = blastNames().map(p=>p.phone); d.off = d.off.filter(p=>!ps.includes(p)).concat(on ? [] : ps); blastWho(); }
+function blastNames(){ const d = blastDraft(), q = BL.nq.value.trim().toLowerCase(); return blastPool().filter(p=>(d.type==='all' || p.type===d.type) && (!q || (p.name+' '+p.shop+' '+p.phone).toLowerCase().includes(q))); }
+function drawBlast(){
+  if (!BL.root || !BL.root.isConnected) return;
+  const d = blastDraft(), info = state.textInfo, pool = blastPool(), n = blastPicked().length, all = state.textPeople ? textPeopleList() : [];
+  const say = (msg, ...more) => h('div',{class:'paybox',style:'margin:0 0 12px'}, h('p',{style:'margin:0'}, msg), ...more);
+  BL.noticeEl.replaceChildren(...[
+    BL.note ? say(BL.note) : null,
+    !info.sending ? say('Sending is off until the phone carriers approve our number. You can write your text now, and it stays here.')
+      : !info.myName ? say('Add your name first, so customers know who is texting.', h('button',{class:'btn primary',type:'button',style:'margin-top:8px',onclick:()=>askCallName(()=>drawBlast(), true)},'Add your name'))
+      : !BL.open ? say('Text blasts can only go out between 11 AM and 8 PM Eastern. Your text stays here until then.') : null].filter(Boolean));
+  const types = [['all','Everyone']].concat(CTYPES, [['','Not set']]), count = k => k==='all' ? pool.length : pool.filter(p=>p.type===k).length, only = all.length-pool.length;
+  BL.toEl.replaceChildren(h('div',{class:'chips',style:'flex-wrap:wrap',role:'group','aria-label':'Who gets it'}, types.map(([k,l])=>h('button',{class:'chip',type:'button',disabled:BL.sending,'aria-pressed':String(d.type===k),onclick:()=>{ d.type = k; blastWho(); }}, l+' '+count(k)))),
+    h('div',{style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap'}, h('b',{class:'blastCount',style:'flex:1;font-size:18px'}, state.textPeople ? peopleWord(n) : 'Loading…'),
+      h('button',{class:'btn',type:'button',disabled:!pool.length,onclick:()=>{ BL.who = !BL.who; drawBlast(); }}, BL.who ? 'Hide list' : 'Choose people')),
+    h('p',{class:'hint',style:'margin:6px 0 0'}, 'Only people who agreed to texts about new stock and deals, and have not replied STOP.'+(only>0 ? ' '+peopleWord(only)+' agreed to order texts only, so they are left out.' : '')+(state.textPeople && !pool.length ? ' Nobody has yet. They agree by ticking the deals box on your order page.' : '')));
+  BL.namesEl.hidden = !BL.who; drawBlastNames();
+  BL.linkBtn.hidden = !(state.portal && state.portal.settings && state.portal.settings.enabled);
+  drawBlastFind(); drawBlastPrev();
+  BL.pastEl.replaceChildren(...(BL.list && BL.list.length ? [h('div',{class:'row wide blastPast',style:'display:block'}, h('div',{class:'hh',style:'margin:0 0 4px'},'Past blasts'),
+    BL.list.map(b=>h('button',{class:'invrow',type:'button',onclick:()=>openBlast(b.id)}, h('span',{class:'txname'}, h('span',{class:'txsnip un'}, b.words), h('span',{class:'hint txsnip'}, fmtDateTime(b.created_at)+' · '+blastSum(b))),
+      b.waiting && !BL.sending ? h('span',{class:'badge b-q'},'Not finished') : null)))] : []));
+}
+const blastSum = b => [b.sent+b.delivered+b.unknown ? peopleWord(b.sent+b.delivered+b.unknown)+' texted' : '', b.delivered ? b.delivered+' delivered' : '', b.failed ? b.failed+' failed' : '', b.unknown ? b.unknown+' not sure' : '', b.skipped ? b.skipped+' skipped' : '', b.waiting ? b.waiting+' waiting' : '', b.canceled ? b.canceled+' not sent' : '', b.stops ? b.stops+' replied STOP' : ''].filter(Boolean).join(' · ');
+function drawBlastNames(){
+  if (BL.namesEl.hidden) return;
+  const d = BL.d, list = blastNames(), top = BL.nameHits.scrollTop, at = BL.nameHits.contains(document.activeElement) ? document.activeElement.value : '';
+  BL.nameHits.replaceChildren(...(list.length ? list.map(p=>{ const cb = h('input',{type:'checkbox',value:p.phone,disabled:BL.sending,checked:!d.off.includes(p.phone),onchange:()=>{ d.off = d.off.filter(x=>x!==p.phone).concat(cb.checked ? [] : [p.phone]); blastWho(); }});
+    return h('label',{class:'chk',style:'margin:6px 0'}, cb, h('span',{}, p.name, h('span',{class:'hint',style:'display:inline;margin-left:6px'}, showPhone(p.phone)))); }) : [h('p',{class:'hint'},'Nobody matches.')]));
+  BL.nameHits.scrollTop = top; if (at){ const e = BL.nameHits.querySelector('input[value="'+at+'"]'); if (e) e.focus(); }
+}
+// Newest stock first. Tapping an item adds its name and price as a line.
+function drawBlastFind(){
+  if (!BL.find) return;
+  const s = BL.q.value.trim().toLowerCase(), t = BL.d.tier, price = it => t==='none' ? 0 : tierPrices(it)[t];
+  const list = state.items.filter(it=>it.qty>0 && (!s || [it.name, it.sku, catLabel(it.category)].some(v=>String(v||'').toLowerCase().includes(s)))).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||''))).slice(0, 30);
+  BL.findHits.replaceChildren(...(list.length ? list.map(it=>h('button',{class:'invrow',type:'button',onclick:()=>blastAdd(it.name+(price(it)>0 ? ', '+blastMoney(price(it)) : ''))}, h('span',{class:'txname'}, it.name), h('span',{class:'hint'}, it.qty+' in stock'), price(it)>0 ? h('b',{}, blastMoney(price(it))) : null)) : [h('p',{class:'hint'},'Nothing in stock matches.')]));
+}
+const blastMoney = v => money(v).replace(/\.00$/,'');
+function drawBlastPrev(){
+  const w = BL.box.value.trim(), n = blastPicked().length, full = blastText(w || '…'), parts = textParts(full), info = state.textInfo;
+  BL.box.readOnly = BL.sending; BL.addBtn.disabled = BL.linkBtn.disabled = BL.sending; if (BL.sending){ BL.find = false; BL.findEl.hidden = true; }
+  BL.prevEl.replaceChildren(h('div',{class:'bub blastPrev',style:'max-width:100%'}, full));
+  BL.foot.textContent = !w ? 'Your name, the business name and how to opt out are added to every text.' : parts>1 ? 'This is long, so Twilio charges it as '+parts+' texts per person'+(n ? ', '+(parts*n)+' in all' : '')+'.'+(/[^\x00-\x7f]/.test(full) ? ' Emoji and special characters make texts cost more.' : '') : 'Counts as 1 text per person.';
+  const go = h('button',{class:'btn primary',type:'button',disabled:!w || !n || !info.sending || !info.myName || !BL.open,onclick:confirmBlast}, 'Send to '+peopleWord(n));
+  BL.actsEl.replaceChildren(h('p',{class:'err',role:'alert'}, BL.err), BL.sending ? h('div',{style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap'}, h('span',{role:'status',style:'flex:1'}, blastProgress()),
+    h('button',{class:'btn danger',type:'button',disabled:BL.stop,onclick:()=>stopBlast(BL.sending)}, BL.stop ? 'Stopping…' : 'Stop sending')) : h('div',{class:'foot',style:'margin:0'}, go));
+}
+function blastProgress(){ const b = (BL.list||[]).find(x=>x.id===BL.sending); return b ? 'Sending… '+(b.total-b.waiting-b.canceled)+' of '+b.total : 'Sending…'; }
+function confirmBlast(){
+  const people = blastPicked(), w = BL.box.value.trim(), last = (BL.list||[]).find(b=>Date.now()-new Date(b.created_at)<864e5 && b.id!==BL.id);
+  if (!people.length || !w) return;
+  const yes = h('button',{class:'btn primary',type:'button',onclick:()=>{ closeSheet(); sendBlast(w, people); }},'Send now');
+  openSheet('Text '+peopleWord(people.length)+'?', h('div',{}, h('div',{class:'bub',style:'max-width:100%'}, blastText(w)), h('p',{class:'hint'}, 'Each person gets their own text, and nobody sees who else got it. A text can\'t be taken back once it is sent.'),
+    last ? h('p',{class:'err'}, 'You already sent a blast in the last day ('+fmtDateTime(last.created_at)+'). Too many in a row makes people reply STOP.') : null,
+    h('div',{class:'foot'}, h('button',{class:'btn',type:'button',onclick:closeSheet},'Cancel'), yes)), {noFocus:true});
+}
+async function sendBlast(w, people){
+  if (BL.sending) return;
+  const id = BL.id = BL.id || crypto.randomUUID(); BL.sending = id; BL.err = ''; drawBlast();
+  try {
+    await (await textsApi()).blastStart(id, w, people.map(p=>({phone:p.phone, name:p.name})));
+    // Saved: from here on it lives under Past blasts, also if this page is closed.
+    BL.d.words = ''; BL.d.off = []; BL.id = ''; keepBlast(); if (BL.box) BL.box.value = '';
+  } catch(e){ BL.sending = false; BL.err = e.message; await loadBlast(); return; }
+  await runBlast(id);
+}
+async function runBlast(id){
+  BL.sending = id; BL.stop = false; BL.err = ''; drawBlast();
+  try { const api = await textsApi(); let r; do { await loadBlast(); r = await api.blastSend(id); } while (r.remaining>0 && !r.error && !BL.stop); if (r.error) BL.err = r.error; }
+  catch(e){ BL.err = e.message+' If some people are still waiting, open it under Past blasts to finish.'; }
+  BL.sending = false; await loadBlast();
+  const b = (BL.list||[]).find(x=>x.id===id); if (b && !BL.err) toast(blastSum(b));
+}
+async function stopBlast(id){ BL.stop = true; if (BL.sending) drawBlastPrev(); try { await (await textsApi()).blastStop(id); } catch(e){ BL.stop = false; toast(e.message); } await loadBlast(); }
+const BLAST_STATE = {waiting:['Waiting','b-q'], canceled:['Not sent','b-out'], skipped:['Skipped','b-out'], sending:['Sending','b-q'], sent:['Sent','b-in'], delivered:['Delivered','b-in'], failed:['Failed','b-bad'], unknown:['Not sure','b-q']};
+async function openBlast(id){
+  const box = h('div',{}, h('p',{class:'hint'},'Loading…')); openSheet('Text blast', box, {noFocus:true});
+  try {
+    const b = (BL.list||[]).find(x=>x.id===id), people = await (await textsApi()).blastPeople(id);
+    box.replaceChildren(h('div',{class:'bub',style:'max-width:100%'}, b.words), h('p',{class:'hint'}, fmtDateTime(b.created_at)+(b.user_name ? ' · by '+b.user_name : '')+' · '+blastSum(b)),
+      h('div',{class:'foot',style:'margin:0 0 10px'}, b.waiting && !BL.sending ? h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); stopBlast(id); }},'Don\'t send the rest') : null,
+        b.waiting && !BL.sending ? h('button',{class:'btn primary',type:'button',disabled:!BL.open || !state.textInfo.sending,onclick:()=>{ closeSheet(); runBlast(id); }},'Finish sending') : null,
+        BL.sending ? null : h('button',{class:'btn',type:'button',onclick:()=>{ closeSheet(); BL.box.value = b.words; blastWrote(); }},'Use this text again')),
+      ...people.map(p=>{ const s = BLAST_STATE[p.state] || [p.state,'b-out'], why = p.reason || (p.state==='failed' ? TEXT_ERR[p.error_code] || 'Twilio error '+(p.error_code || 'unknown') : p.state==='unknown' ? 'Twilio did not answer, so it may or may not have gone out' : '');
+        return h('button',{class:'invrow',type:'button',onclick:()=>openTexts(p.phone)}, h('span',{class:'txname'}, p.name || showPhone(p.phone), h('span',{class:'hint'}, [p.name && p.name!==showPhone(p.phone) ? showPhone(p.phone) : '', why].filter(Boolean).join(' · '))), h('span',{class:'badge '+s[1]}, s[0])); }));
+  } catch(e){ box.replaceChildren(h('p',{class:'err'}, e.message)); }
 }
 
 /* ---------- UPS labels and tracking ---------- */
@@ -7457,6 +7597,7 @@ function renderList(){
   if (!host) return;
   // The Inbox updates in place, so nobody loses what they are typing when something else in Stockroom changes.
   if (state.tab==='texts' && TX.root && host.contains(TX.root) && textsReady()){ drawTexts(); return; }
+  if (state.tab==='blast' && BL.root && host.contains(BL.root) && textsReady()){ drawBlast(); return; }
   host.replaceChildren(); host.className = 'host-'+state.tab;
   document.body.classList.toggle('homewide', state.tab==='home' && !!state.homeWide);
   if (state.tab==='inventory'){ renderInventory(); syncCartButtons(); }
@@ -7468,6 +7609,7 @@ function renderList(){
   else if (state.tab==='ups') renderUpsTab();
   else if (state.tab==='calls') renderCallsTab();
   else if (state.tab==='texts') renderTextsTab();
+  else if (state.tab==='blast') renderBlastTab();
   else if (state.tab==='portal') renderPortal();
   else if (state.tab==='sell') renderSellOffers();
   else if (state.tab==='accountant') renderAccountantTab();
@@ -7477,16 +7619,17 @@ function renderList(){
 function renderTab(){
   if (!state.isAdmin && ['reports','purchases','accountant','portal','sell'].includes(state.tab)) state.tab = 'inventory';
   if (state.tab==='ups' && !state.canWrite) state.tab = 'orders';
-  if ((state.tab==='calls' && !callsOn()) || (state.tab==='texts' && !textsOn())) state.tab = 'customers';
+  if ((state.tab==='calls' && !callsOn()) || (state.tab==='texts' && !textsOn()) || (state.tab==='blast' && !blastOn())) state.tab = 'customers';
   /* Order portal and Sell to us are tabs of their own (in the sidebar on desktop, under More on phones) */
   if (state.tab==='reports' && state.rview==='portal'){ state.tab = 'portal'; state.rview = 'sales'; }
   if (state.tab==='purchases' && state.pview==='sell'){ state.tab = 'sell'; state.pview = 'list'; }
   if (state.tab==='accountant' && state.tiktokOn===false) state.tab = 'reports';
-  const more = $('#moreTab'); more.hidden = !state.isAdmin && !callsOn() && !textsOn(); more.setAttribute('aria-selected', String(['calls','texts','portal','sell','purchases','ups','accountant','reports'].includes(state.tab)));
+  const more = $('#moreTab'); more.hidden = !state.isAdmin && !callsOn() && !textsOn(); more.setAttribute('aria-selected', String(['calls','texts','blast','portal','sell','purchases','ups','accountant','reports'].includes(state.tab)));
   document.querySelectorAll('.tabs button[data-tab]').forEach(b=>{ b.setAttribute('aria-selected', String(b.dataset.tab===state.tab)); if (['reports','purchases','portal','sell'].includes(b.dataset.tab)) b.hidden = !state.isAdmin;
     if (b.dataset.tab==='accountant') b.hidden = !(state.isAdmin && state.tiktokOn);
     if (b.dataset.tab==='calls') b.hidden = !callsOn();
     if (b.dataset.tab==='texts') b.hidden = !textsOn();
+    if (b.dataset.tab==='blast') b.hidden = !blastOn();
     if (b.dataset.tab==='ups') b.hidden = !state.canWrite; });
   const view = $('#view'); view.replaceChildren();
   if (state.tab==='inventory'){
@@ -7515,7 +7658,7 @@ function syncTabCounts(){
   if (m){ m.textContent = String(n); m.hidden = !n; }
 }
 /* phones: the bottom bar keeps the everyday tabs; More opens the rest */
-const MORE_TABS = ['texts','calls','portal','sell','purchases','ups','accountant','reports'];
+const MORE_TABS = ['texts','blast','calls','portal','sell','purchases','ups','accountant','reports'];
 function openMore(){
   const counts = {portal:portalWaiting(), sell:sellWaiting(), calls:callsWaiting(), texts:textsWaiting()};
   const list = MORE_TABS.map(t=>document.querySelector('.tabs [data-tab="'+t+'"]')).filter(b=>b && !b.hidden).map(b=>{

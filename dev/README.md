@@ -24,6 +24,7 @@ node dev/tests/payments.mjs  # card payments: connect Stripe (stand-in), pay an 
 node dev/tests/tiktok.mjs  # TikTok Shop: connect through the stand-in TikTok, sync, fee breakdown
 node dev/tests/calls.mjs   # phone calls: connect the number, call out, answer, voicemail, link a number (stand-in Twilio)
 node dev/tests/texts.mjs   # texting Inbox: texts in, answers out, who may be texted, STOP (stand-in Twilio)
+node dev/tests/blast.mjs   # Text blast tab: who gets it, the text, sending, results, Finish sending (stand-in Twilio)
 node dev/tests/stockx.mjs  # StockX: save keys, connect through the stand-in StockX, price lookup, token refresh
 node dev/tests/sell.mjs    # Sell to us: a seller signs up, sends an offer with a photo, accepts a counter
 node dev/tests/sell-review.mjs  # Sell to us in Stockroom: turn it on, counter, Make purchase

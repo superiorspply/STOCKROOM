@@ -564,24 +564,44 @@ const runtime = {
       return data;
     };
     const rows = async q => { const {data, error} = await q; if (error) throw new Error(error.message); return data; };
+    // Supabase answers with at most 1,000 rows at a time.
+    const allRows = async (fn, args) => {
+      const out = [];
+      for (;;){
+        const {data, error} = await sb.rpc(fn, Object.assign({cid:S.company.id}, args)).order('phone').range(out.length, out.length + 999);
+        if (error){ const e = new Error(error.message); e.code = error.code || ''; throw e; }
+        out.push(...data); if (data.length < 1000) return out;
+      }
+    };
     return {
       async status(){
         const r = (await rpc('text_status') || [])[0] || {};
         return {enabled:!!r.enabled, connected:!!r.connected, sending:!!r.sending, number:r.number || '', business:r.business || '', myName:r.my_name || ''};
       },
       // The 500 most recent conversations, and one conversation's newest 300 texts, oldest first.
+      // People who only ever got blasts have no conversation yet (last_at 1970) and are left out.
       threads: () => rows(sb.from('text_threads').select('id, phone, customer_id, linked, last_at, last_body, last_dir, unread, paused_at, stopped')
-        .eq('company_id', S.company.id).order('last_at', {ascending:false}).limit(500)),
+        .eq('company_id', S.company.id).gt('last_at', '2000-01-01').order('last_at', {ascending:false}).limit(500)),
       messages: async thread => (await rows(sb.from('texts').select('id, direction, body, media, kind, status, error_code, user_name, at')
         .eq('company_id', S.company.id).eq('thread_id', thread).order('at', {ascending:false}).limit(300))).reverse(),
       onChange: fn => window.addEventListener('stockroom:texts', fn),
       // Everyone who agreed and may be texted now, one per number: {phone, agreed_at, name, shop, kind, customer_id, orders, deals}.
-      list: async () => await rpc('text_list') || [],
+      list: () => allRows('text_list'),
       // Whether a number may be texted: {state: agreed|replies|deals|stopped|paused|no|bad, since, until, dealHours, first, deals (agreed to new stock and deals)}.
       async permission(phone){ const r = (await rpc('text_permission', {phone_number:phone}) || [])[0] || {}; return {state:r.state || 'no', since:r.since, until:r.until, dealHours:!!r.deal_hours, first:!!r.first, deals:!!r.deals_since}; },
       // id is made up by the app and kept for a retry, so the same text never goes out twice.
       send: (id, phone, words, about) => call({action:'send', id, phone, words, about}),
       seen: phone => rpc('text_seen', {phone_number:phone}),
+      // One conversation by its number, for someone further down than threads() goes or who only ever got blasts.
+      thread: async phone => (await rows(sb.from('text_threads').select('id, phone, customer_id, linked, last_at, last_body, last_dir, unread, paused_at, stopped')
+        .eq('company_id', S.company.id).eq('phone', phone).limit(1)))[0] || null,
+      // Text blasts (owners and admins). start saves the text and who it is for ([{phone, name}]) under an id the app makes up;
+      // send works through them and answers {remaining, error}: call it again while remaining > 0 and there is no error.
+      blasts: async () => await rpc('text_blast_list') || [],
+      blastPeople: id => allRows('text_blast_who', {blast:id}),
+      blastStart: (id, words, people) => rpc('text_blast_start', {blast:id, words, people}),
+      blastSend: id => call({action:'blast', id}),
+      blastStop: id => rpc('text_blast_stop', {blast:id}),
       link: (phone, customer) => rpc('text_link', {phone_number:phone, customer}),
       block: phone => rpc('text_block', {phone_number:phone}),
       unpause: phone => rpc('text_unpause', {phone_number:phone}),

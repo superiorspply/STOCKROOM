@@ -103,6 +103,8 @@ try {
   await P.getByText(/They have not agreed to texts/).waitFor(); check(await box.count() === 0, 'someone who never agreed or texted can\'t be texted, and it says why');
   sql(`insert into public.portal_accounts(company_id, user_id, email, name, phone, address, status, sms_ok, sms_at, sms_wording) values ('${cid}', '${uid}', 'lee@x.test', 'Lee', '732.555.0111', '1 Main Street', 'approved', true, now(), 'w');
     insert into public.portal_sms_log(company_id, user_id, phone, ok, wording) values ('${cid}', '${uid}', '732.555.0111', true, 'w');
+    update public.portal_accounts set sms_deals_ok = true, sms_deals_at = now(), sms_deals_wording = 'w' where company_id = '${cid}' and user_id = '${uid}';
+    insert into public.portal_sms_log(company_id, user_id, phone, ok, wording, topic) values ('${cid}', '${uid}', '732.555.0111', true, 'w', 'deals');
     create or replace function public.text_deal_hours(t timestamptz default now()) returns boolean language sql stable set search_path = '' as 'select false'`);
   await convo('Dana Ruiz'); await P.getByRole('button', {name:'New text'}).click(); await sheet.getByLabel('Name or phone number to text').fill('lee'); await sheet.locator('.invrow', {hasText:'Lee Park'}).click();
   await box.fill('New squishies just landed, $4 each'); await P.getByLabel('This is about new stock or a deal').check();

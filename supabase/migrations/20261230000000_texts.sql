@@ -134,6 +134,7 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 -- May this number be texted? state: agreed, replies (until then), stopped, paused, no, or bad (not a US or Canadian number).
+drop function if exists public.text_can(uuid, text);   -- a later migration changes what it returns
 create or replace function public.text_can(cid uuid, ph text) returns table(state text, since timestamptz, until timestamptz)
 language plpgsql stable security definer set search_path = '' as $$
 declare t public.text_threads; o public.text_optouts; a timestamptz;
@@ -196,6 +197,7 @@ begin
     from (select 1) one left join public.text_settings s on s.company_id = cid;
 end $$;
 
+drop function if exists public.text_permission(uuid, text);   -- a later migration changes what it returns
 create or replace function public.text_permission(cid uuid, phone_number text)
 returns table(state text, since timestamptz, until timestamptz, deal_hours boolean, first boolean)
 language plpgsql stable security definer set search_path = '' as $$

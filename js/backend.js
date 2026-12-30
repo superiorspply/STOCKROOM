@@ -575,10 +575,10 @@ const runtime = {
       messages: async thread => (await rows(sb.from('texts').select('id, direction, body, media, kind, status, error_code, user_name, at')
         .eq('company_id', S.company.id).eq('thread_id', thread).order('at', {ascending:false}).limit(300))).reverse(),
       onChange: fn => window.addEventListener('stockroom:texts', fn),
-      // Everyone who agreed and may be texted now, one per number: {phone, agreed_at, name, shop, kind, customer_id}.
+      // Everyone who agreed and may be texted now, one per number: {phone, agreed_at, name, shop, kind, customer_id, orders, deals}.
       list: async () => await rpc('text_list') || [],
-      // Whether a number may be texted: {state: agreed|replies|stopped|paused|no|bad, since, until, dealHours, first}.
-      async permission(phone){ const r = (await rpc('text_permission', {phone_number:phone}) || [])[0] || {}; return {state:r.state || 'no', since:r.since, until:r.until, dealHours:!!r.deal_hours, first:!!r.first}; },
+      // Whether a number may be texted: {state: agreed|replies|deals|stopped|paused|no|bad, since, until, dealHours, first, deals (agreed to new stock and deals)}.
+      async permission(phone){ const r = (await rpc('text_permission', {phone_number:phone}) || [])[0] || {}; return {state:r.state || 'no', since:r.since, until:r.until, dealHours:!!r.deal_hours, first:!!r.first, deals:!!r.deals_since}; },
       // id is made up by the app and kept for a retry, so the same text never goes out twice.
       send: (id, phone, words, about) => call({action:'send', id, phone, words, about}),
       seen: phone => rpc('text_seen', {phone_number:phone}),
@@ -861,19 +861,23 @@ const css = `
 #supportBar button{background:rgba(0,0,0,.28);color:#fff;border:0;border-radius:999px;padding:4px 12px;font-weight:600;font-size:12.5px;cursor:pointer}
 #supportFrame{position:fixed;inset:0;border:3px solid #e5192b;pointer-events:none;z-index:70}
 #gate .gsearch{width:100%;padding:11px 13px;border:1px solid var(--line,#27272e);border-radius:14px;background:var(--field,#0b0d0e);color:inherit;font-size:16px;margin:0 0 10px}
+#gate #bizinfo{margin:28px 0 0;padding:0}
 #gate .gsec{font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#9a9aa6);margin:16px 0 8px}
 `;
 document.head.append(h('style', {}, css));
 
+// Who runs this site: written in index.html so it is on the page before anything loads, shown under the sign-in box.
+let bizEl = null;
+const bizInfo = () => { if (!bizEl){ bizEl = document.getElementById('bizinfo'); if (bizEl) bizEl.hidden = false; } return bizEl; };
 let gateEl = null;
 function gate(...content){
   if (!gateEl){ gateEl = h('div', {id:'gate', role:'dialog', 'aria-modal':'true'}); document.body.append(gateEl); document.body.classList.add('locked'); }
   gateEl.replaceChildren(h('div', {class:'gbox'},
-    h('div', {class:'glogo'}, h('img', {src:'icons/icon.svg', alt:''}), h('div', {}, h('b', {}, 'Stockroom'), h('span', {}, 'Inventory, orders and sales for your business'))),
-    content));
+    h('div', {class:'glogo'}, h('img', {src:'icons/icon.svg', alt:''}), h('div', {}, h('b', {}, 'Stockroom'), h('span', {}, 'by SOLESPPLY CORP · Inventory, orders and sales'))),
+    content, bizInfo()));
   const f = gateEl.querySelector('input'); if (f && !gateEl.contains(document.activeElement)) f.focus();
 }
-function closeGate(){ if (gateEl){ gateEl.remove(); gateEl = null; document.body.classList.remove('locked'); } }
+function closeGate(){ const b = bizInfo(); if (b) b.remove(); if (gateEl){ gateEl.remove(); gateEl = null; document.body.classList.remove('locked'); } }
 function field(label, input, hint){
   return h('label', {class:'field'}, h('span', {class:'lbl'}, label), input, hint ? h('span', {class:'hint'}, hint) : null);
 }

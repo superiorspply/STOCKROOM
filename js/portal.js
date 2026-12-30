@@ -115,36 +115,43 @@ function kindField(label, current){
 }
 
 /* ---------- agreeing to text messages ---------- */
-// Shown only for a business that offers texts. The wording comes from the database (portal_sms_words), which keeps the
-// exact words with a yes. It is optional and must never start ticked.
-const smsLinks = () => h('p', {}, 'Optional. ', h('a', {href:'privacy.html', target:'_blank', rel:'noopener'}, 'Privacy Policy'), ' · ', h('a', {href:'terms.html', target:'_blank', rel:'noopener'}, 'Terms & Conditions'));
+// Two separate choices, as the phone carriers require: texts about orders and questions, and marketing texts about new
+// stock and deals. Shown only for a business that offers texts. The wording comes from the database (portal_sms_words,
+// portal_sms_deals_words), which keeps the exact words with a yes. Both are optional and must never start ticked.
+const smsLinks = () => h('p', {}, 'Both are optional. ', h('a', {href:'privacy.html', target:'_blank', rel:'noopener'}, 'Privacy Policy'), ' · ', h('a', {href:'terms.html', target:'_blank', rel:'noopener'}, 'Terms & Conditions'));
 function smsField(){
-  const words = S.sms && S.sms.wording || '', box = h('input', {type:'checkbox'});
-  return {node:words ? h('div', {class:'smsok'}, h('label', {}, box, h('span', {}, words)), smsLinks()) : null,
-    value:() => words ? {ok:box.checked, wording:words, at:new Date().toISOString()} : null, box};
+  const words = S.sms && S.sms.wording || '', dwords = S.sms && S.sms.deals_wording || '';
+  const box = h('input', {type:'checkbox'}), deals = h('input', {type:'checkbox'});
+  return {box, deals,
+    node:words ? h('div', {class:'smsok'}, h('label', {}, box, h('span', {}, words)), dwords ? h('label', {}, deals, h('span', {}, dwords)) : null, smsLinks()) : null,
+    value:() => words ? {ok:box.checked, wording:words, dealsOk:dwords ? deals.checked : null, dealsWording:dwords, at:new Date().toISOString()} : null};
 }
-async function loadSms(){ const {data} = await sb.rpc('portal_sms', {key:KEY}); S.sms = data && data[0] || null; }
-// Where someone with an account sees their answer and changes it.
+async function loadSms(){
+  const {data} = await sb.rpc('portal_sms', {key:KEY}); S.sms = data && data[0] || null;
+  // The business's legal name, so people (and the carriers) can see whose page this is.
+  const who = S.sms && S.sms.business; $('#legal').textContent = who ? who + ' · Wholesale orders' : 'Wholesale orders';
+}
+// Where someone with an account sees their answers and changes them.
 function smsCard(){
-  if (!S.sms || !(S.sms.wording || S.sms.ok)) return null;
-  return h('div', {class:'smscard'}, h('span', {}, 'Text messages: ', h('b', {}, S.sms.ok ? 'On' : 'Off')),
+  if (!S.sms || !(S.sms.wording || S.sms.ok || S.sms.deals_ok)) return null;
+  const on = v => h('b', {}, v ? 'On' : 'Off');
+  return h('div', {class:'smscard'}, h('span', {}, 'Order texts: ', on(S.sms.ok), ' · New stock and deals: ', on(S.sms.deals_ok)),
     h('button', {class:'linkbtn', type:'button', onclick:openSms}, 'Change'));
 }
 function openSms(){
-  const f = smsField(), msg = h('p', {class:'msg', role:'status'}), on = S.sms.ok;
-  const save = async ok => {
+  const f = smsField(), msg = h('p', {class:'msg', role:'status'});
+  f.box.checked = !!S.sms.ok; f.deals.checked = !!S.sms.deals_ok;     // what they chose before
+  const go = h('button', {class:'btn primary', type:'button', style:'width:100%'}, 'Save');
+  go.addEventListener('click', async () => {
     go.disabled = true; msg.className = 'msg'; msg.textContent = '';
-    const {error} = await sb.rpc('portal_sms_set', {key:KEY, turn_on:ok, shown:S.sms.wording || ''});
-    if (error){ msg.className = 'msg bad'; msg.textContent = errText(error); go.disabled = false; return; }
-    await loadSms(); closeSheet(); document.querySelectorAll('.smscard').forEach(c => c.replaceWith(smsCard() || '')); toast(ok ? 'Text messages are on' : 'Text messages are off');
-  };
-  const go = h('button', {class:'btn primary', type:'button', style:'width:100%'}, on ? 'Turn off text messages' : 'Turn on text messages');
-  go.addEventListener('click', () => {
-    if (!on && !f.box.checked){ msg.className = 'msg bad'; msg.textContent = 'Tick the box to agree first.'; return; }
-    save(!on);
+    for (const [about, now, was, shown] of [['orders', f.box.checked, S.sms.ok, S.sms.wording], ['deals', f.deals.checked, S.sms.deals_ok, S.sms.deals_wording]]){
+      if (now === !!was) continue;
+      const {error} = await sb.rpc('portal_sms_set', {key:KEY, turn_on:now, shown:shown || '', about});
+      if (error){ msg.className = 'msg bad'; msg.textContent = errText(error); go.disabled = false; return; }
+    }
+    await loadSms(); closeSheet(); document.querySelectorAll('.smscard').forEach(c => c.replaceWith(smsCard() || '')); toast('Saved');
   });
-  openSheet('Text messages', h('div', {}, on ? h('div', {class:'smsok'}, h('p', {style:'margin:0 0 8px'}, 'Text messages to ' + (S.me.phone || 'your phone') + ' are on' + (S.sms.at ? ' since ' + new Date(S.sms.at).toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'}) : '') + '.'), smsLinks())
-    : [h('p', {class:'note'}, 'Texts go to ' + (S.me.phone || 'your phone') + '.'), f.node], go, msg));
+  openSheet('Text messages', h('div', {}, h('p', {class:'note'}, 'Texts go to ' + (S.me.phone || 'your phone') + '. Tick what you want, untick what you don\'t.'), f.node, go, msg));
 }
 
 /* ---------- one item from its own link ---------- */
@@ -298,7 +305,8 @@ function joinScreen(){
 }
 async function join(d){
   const {error} = await sb.rpc('portal_join', {key:KEY, name:d.name, shop:d.shop || '', phone:d.phone || '', address:d.address || '', kind:d.kind || '',
-    sms_ok:d.sms ? d.sms.ok : null, sms_wording:d.sms ? d.sms.wording : '', sms_agreed_at:d.sms ? d.sms.at : null});
+    sms_ok:d.sms ? d.sms.ok : null, sms_wording:d.sms ? d.sms.wording : '', sms_agreed_at:d.sms ? d.sms.at : null,
+    ...(d.sms && d.sms.dealsOk != null ? {deals_ok:d.sms.dealsOk, deals_wording:d.sms.dealsWording} : {})});
   if (error) throw error;
   try { sessionStorage.removeItem('portal_join_' + KEY); localStorage.removeItem('portal_join_' + KEY); } catch(e){}
   const m = S.session && S.session.user.user_metadata;

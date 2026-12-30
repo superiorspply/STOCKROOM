@@ -82,6 +82,7 @@ begin
 end $$;
 
 -- What the page shows: the wording ('' = no box), and the signed-in customer's own answer.
+drop function if exists public.portal_sms(text);   -- a later migration changes what it returns
 create or replace function public.portal_sms(key text) returns table(wording text, ok boolean, at timestamptz)
 language plpgsql stable security definer set search_path = '' as $$
 declare cid uuid := public.portal_company(key);
